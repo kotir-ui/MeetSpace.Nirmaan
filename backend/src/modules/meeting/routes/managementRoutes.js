@@ -165,7 +165,7 @@ router.post(
  */
 router.post(
   '/:id/cancel',
-  requirePermission('Bookings', 'Edit'),
+  requirePermission('Bookings', 'Cancel'),
   bookingController.cancelBooking
 );
 

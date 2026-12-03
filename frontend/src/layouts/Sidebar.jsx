@@ -9,11 +9,11 @@ import {
   Typography,
   Divider,
 } from '@mui/material';
-import { Dashboard as DashboardIcon, CalendarMonth as CalendarMonthIcon, ListAlt as ListAltIcon, AdminPanelSettings as AdminPanelSettingsIcon, Assessment as AssessmentIcon } from '@mui/icons-material';
+import { Dashboard as DashboardIcon, CalendarMonth as CalendarMonthIcon, ListAlt as ListAltIcon, AdminPanelSettings as AdminPanelSettingsIcon, Assessment as AssessmentIcon, RoomPreferences as RoomPreferencesIcon } from '@mui/icons-material';
 import { useAuth } from '../context/AuthContext.jsx';
 
 export default function Sidebar({ width, mobileOpen, onClose, isDesktop }) {
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
 
   const content = (
     <Box
@@ -54,7 +54,7 @@ export default function Sidebar({ width, mobileOpen, onClose, isDesktop }) {
 
       <List
         sx={{
-          px: 1.5,
+          px: 1,
           py: 1,
           flexGrow: 1,
           minHeight: 0,
@@ -64,21 +64,28 @@ export default function Sidebar({ width, mobileOpen, onClose, isDesktop }) {
           '&::-webkit-scrollbar-thumb:hover': { bgcolor: 'rgba(255,255,255,0.35)' },
         }}
       >
-        <Typography variant="overline" sx={{ px: 2, color: 'text.secondary', fontWeight: 600 }}>
+        <Typography variant="overline" sx={{ px: 1.5, fontSize: '0.65rem', color: 'text.secondary', fontWeight: 600 }}>
           Workspace
         </Typography>
-        <NavItem to="/meeting-room/dashboard" label="Dashboard" icon={<DashboardIcon />} onClose={onClose} />
-        <NavItem to="/meeting-room/book" label="Book Room" icon={<CalendarMonthIcon />} onClose={onClose} />
-        <NavItem to="/meeting-room/my-bookings" label="My Bookings" icon={<ListAltIcon />} onClose={onClose} />
+        <NavItem to="/meeting-room/dashboard" label="Dashboard" icon={<DashboardIcon sx={{ fontSize: 19 }} />} iconColor="#2563EB" onClose={onClose} />
+        <NavItem to="/meeting-room/book" label="Book Room" icon={<CalendarMonthIcon sx={{ fontSize: 19 }} />} iconColor="#0D9488" onClose={onClose} />
+        <NavItem to="/meeting-room/my-bookings" label="My Bookings" icon={<ListAltIcon sx={{ fontSize: 19 }} />} iconColor="#7C3AED" onClose={onClose} />
 
-        {(user?.role === 'Super Admin' || user?.role === 'Admin') && (
+        {(['Super Admin', 'Admin', 'Portal Admin', 'Manager'].includes(user?.role)) && (
           <>
             <Divider sx={{ borderColor: 'divider', my: 1 }} />
-            <Typography variant="overline" sx={{ px: 2, color: 'text.secondary', fontWeight: 600 }}>
+            <Typography variant="overline" sx={{ px: 1.5, fontSize: '0.65rem', color: 'text.secondary', fontWeight: 600 }}>
               Administration
             </Typography>
-            <NavItem to="/meeting-room/admin" label="Admin Control" icon={<AdminPanelSettingsIcon />} onClose={onClose} />
-            <NavItem to="/meeting-room/reports" label="Reports" icon={<AssessmentIcon />} onClose={onClose} />
+            <NavItem to="/meeting-room/operations" label="Room Operations" icon={<RoomPreferencesIcon sx={{ fontSize: 19 }} />} iconColor="#0284C7" onClose={onClose} />
+            {['Super Admin', 'Admin', 'Portal Admin'].includes(user?.role) && (
+              <>
+                <NavItem to="/meeting-room/admin" label="Admin Control" icon={<AdminPanelSettingsIcon sx={{ fontSize: 19 }} />} iconColor="#4F46E5" onClose={onClose} />
+                {hasPermission('Reports:View') && (
+                  <NavItem to="/meeting-room/reports" label="Reports" icon={<AssessmentIcon sx={{ fontSize: 19 }} />} iconColor="#16A34A" onClose={onClose} />
+                )}
+              </>
+            )}
           </>
         )}
       </List>
@@ -126,7 +133,7 @@ export default function Sidebar({ width, mobileOpen, onClose, isDesktop }) {
   );
 }
 
-function NavItem({ to, label, icon, nested, onClose }) {
+function NavItem({ to, label, icon, iconColor, nested, onClose }) {
   return (
     <ListItemButton
       component={NavLink}
@@ -135,8 +142,10 @@ function NavItem({ to, label, icon, nested, onClose }) {
       onClick={onClose}
       sx={{
         borderRadius: 2,
-        mb: 0.5,
-        pl: nested ? 4 : 2,
+        mb: 0.4,
+        py: 0.75,
+        pl: nested ? 3 : 1.5,
+        pr: 1,
         color: 'text.secondary',
         '&.active': {
           bgcolor: 'primary.main',
@@ -149,11 +158,14 @@ function NavItem({ to, label, icon, nested, onClose }) {
       }}
     >
       {icon && (
-        <ListItemIcon sx={{ minWidth: 36, color: 'inherit' }}>
+        <ListItemIcon sx={{ minWidth: 30, color: iconColor || 'inherit' }}>
           {icon}
         </ListItemIcon>
       )}
-      <ListItemText primary={label} primaryTypographyProps={{ fontSize: 14, fontWeight: 'inherit' }} />
+      <ListItemText
+        primary={label}
+        primaryTypographyProps={{ fontSize: 12.5, fontWeight: 'inherit', noWrap: true }}
+      />
     </ListItemButton>
   );
 }

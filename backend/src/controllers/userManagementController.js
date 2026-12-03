@@ -2,7 +2,7 @@ import db from '../models/index.js';
 import { hasPermission } from '../middleware/authorization.js';
 import ActivityLog from '../models/ActivityLog.js';
 
-const { User, Role, Department } = db;
+const { User, Role, Department, Permission, RolePermission, UserPermission } = db;
 
 // Get all users with optional filtering
 export const getAllUsers = async (req, res) => {
@@ -445,7 +445,28 @@ export const getUserAccessPreview = async (req, res) => {
 
     // Get effective permissions using authorization middleware logic
     const { getEffectivePermissions } = await import('../middleware/authorization.js');
-    const permissions = await getEffectivePermissions(user.id);
+    const [effectivePermissions, allPermissions, userOverrides] = await Promise.all([
+      getEffectivePermissions(user.id),
+      Permission.findAll({ order: [['module', 'ASC'], ['action', 'ASC']] }),
+      UserPermission.findAll({ where: { user_id: user.id } }),
+    ]);
+
+    const overrideMap = new Map(userOverrides.map((o) => [o.permission_id, o.status]));
+    const effectiveMap = new Map((effectivePermissions || []).map((p) => [`${p.module}:${p.action}`, p]));
+
+    const detailed = allPermissions.map((p) => {
+      const key = `${p.module}:${p.action}`;
+      const eff = effectiveMap.get(key);
+      return {
+        id: p.id,
+        module: p.module,
+        action: p.action,
+        description: p.description,
+        granted: user.role?.name === 'Super Admin' ? true : eff?.status === 'granted',
+        source: user.role?.name === 'Super Admin' ? 'locked' : (overrideMap.has(p.id) ? 'user' : 'role'),
+        overrideStatus: overrideMap.get(p.id) || null,
+      };
+    });
 
     res.status(200).json({
       success: true,
@@ -458,7 +479,8 @@ export const getUserAccessPreview = async (req, res) => {
           role: user.role,
           status: user.status,
         },
-        permissions,
+        permissions: effectivePermissions,
+        detailedPermissions: detailed,
       },
     });
   } catch (error) {
@@ -468,5 +490,170 @@ export const getUserAccessPreview = async (req, res) => {
       message: 'Error retrieving user access',
       error: error.message,
     });
+  }
+};
+
+// Super Admin: Get all permissions grouped/listed with granted status for a role
+export const getRolePermissions = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const role = await Role.findByPk(id);
+    if (!role) {
+      return res.status(404).json({ success: false, message: 'Role not found' });
+    }
+
+    const [allPermissions, rolePerms] = await Promise.all([
+      Permission.findAll({ order: [['module', 'ASC'], ['action', 'ASC']] }),
+      RolePermission.findAll({ where: { role_id: id } }),
+    ]);
+
+    const grantedSet = new Set(
+      rolePerms.filter((rp) => rp.status === 'granted').map((rp) => rp.permission_id)
+    );
+
+    const isSuperAdminRole = role.name === 'Super Admin';
+    const permissions = allPermissions.map((p) => ({
+      id: p.id,
+      module: p.module,
+      action: p.action,
+      key: `${p.module}:${p.action}`,
+      description: p.description,
+      granted: isSuperAdminRole ? true : grantedSet.has(p.id),
+      locked: isSuperAdminRole,
+    }));
+
+    const grouped = permissions.reduce((acc, p) => {
+      if (!acc[p.module]) acc[p.module] = [];
+      acc[p.module].push(p);
+      return acc;
+    }, {});
+
+    res.status(200).json({
+      success: true,
+      data: {
+        role: { id: role.id, name: role.name, description: role.description, locked: isSuperAdminRole },
+        permissions,
+        grouped,
+      },
+    });
+  } catch (error) {
+    console.error('Error fetching role permissions:', error);
+    res.status(500).json({ success: false, message: 'Error retrieving role permissions', error: error.message });
+  }
+};
+
+// Super Admin: Bulk update role_permissions for Admin, Portal Admin, Manager, or Employee
+export const updateRolePermissions = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { permissionIds = [] } = req.body;
+
+    const role = await Role.findByPk(id);
+    if (!role) {
+      return res.status(404).json({ success: false, message: 'Role not found' });
+    }
+
+    if (role.name === 'Super Admin') {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: Super Admin permissions are immutable and cannot be modified.',
+      });
+    }
+
+    const validPerms = await Permission.findAll({ attributes: ['id'] });
+    const validIdSet = new Set(validPerms.map((p) => p.id));
+    const filteredIds = Array.from(new Set(permissionIds.map((pid) => parseInt(pid, 10)).filter((pid) => validIdSet.has(pid))));
+
+    await RolePermission.destroy({ where: { role_id: role.id } });
+    if (filteredIds.length > 0) {
+      await RolePermission.bulkCreate(
+        filteredIds.map((pid) => ({
+          role_id: role.id,
+          permission_id: pid,
+          status: 'granted',
+        }))
+      );
+    }
+
+    await ActivityLog.create({
+      user_id: req.user?.id,
+      action: 'ROLE_PERMISSIONS_UPDATED',
+      entity: 'Role',
+      details: `Super Admin updated permissions for role ${role.name} (${filteredIds.length} granted)`,
+      ip_address: req.ip,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: `Updated ${filteredIds.length} permissions for ${role.name}`,
+      data: { roleId: role.id, grantedCount: filteredIds.length },
+    });
+  } catch (error) {
+    console.error('Error updating role permissions:', error);
+    res.status(500).json({ success: false, message: 'Error updating role permissions', error: error.message });
+  }
+};
+
+// Super Admin: Grant or revoke individual UserPermission overrides for a user
+export const updateUserPermissions = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { overrides = [] } = req.body; // [{ permissionId, status: 'granted' | 'denied' | 'inherit' }]
+
+    const targetUser = await User.findByPk(id, {
+      include: [{ model: Role, as: 'role', attributes: ['id', 'name'] }],
+    });
+    if (!targetUser) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    if (targetUser.role?.name === 'Super Admin') {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: Super Admin user permissions are immutable and cannot be revoked.',
+      });
+    }
+
+    for (const item of overrides) {
+      const permId = parseInt(item.permissionId || item.permission_id, 10);
+      if (!permId) continue;
+
+      if (!item.status || item.status === 'inherit') {
+        await UserPermission.destroy({ where: { user_id: targetUser.id, permission_id: permId } });
+      } else if (['granted', 'denied'].includes(item.status)) {
+        const existing = await UserPermission.findOne({
+          where: { user_id: targetUser.id, permission_id: permId },
+        });
+        if (existing) {
+          await existing.update({ status: item.status });
+        } else {
+          await UserPermission.create({
+            user_id: targetUser.id,
+            permission_id: permId,
+            status: item.status,
+          });
+        }
+      }
+    }
+
+    await ActivityLog.create({
+      user_id: req.user?.id,
+      action: 'USER_PERMISSIONS_UPDATED',
+      entity: 'User',
+      details: `Super Admin updated permission overrides for user ${targetUser.email}`,
+      ip_address: req.ip,
+    });
+
+    const { getEffectivePermissionKeys } = await import('../middleware/authorization.js');
+    const effectiveKeys = await getEffectivePermissionKeys(targetUser.id);
+
+    res.status(200).json({
+      success: true,
+      message: `Updated permission overrides for ${targetUser.name}`,
+      data: { userId: targetUser.id, effectivePermissions: effectiveKeys },
+    });
+  } catch (error) {
+    console.error('Error updating user permissions:', error);
+    res.status(500).json({ success: false, message: 'Error updating user permissions', error: error.message });
   }
 };

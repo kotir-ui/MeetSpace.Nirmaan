@@ -12,12 +12,15 @@ import {
   People as PeopleIcon,
   CorporateFare as CorporateFareIcon,
   MeetingRoom as MeetingRoomIcon,
+  Security as SecurityIcon,
 } from '@mui/icons-material';
 import { useLocation } from 'react-router-dom';
+import { useAuth } from '../../../../context/AuthContext.jsx';
 import AdminApprovalsManagement from './AdminApprovalsManagement';
 import AdminUsersManagement from './AdminUsersManagement';
 import AdminDepartmentsManagement from './AdminDepartmentsManagement';
 import AdminRoomsManagement from './AdminRoomsManagement';
+import AdminRolesPermissions from './AdminRolesPermissions';
 
 function TabPanel(props) {
   const { children, value, index, ...other } = props;
@@ -30,12 +33,13 @@ function TabPanel(props) {
       aria-labelledby={`admin-tab-${index}`}
       {...other}
     >
-      {value === index && <Box sx={{ pt: 2.5 }}>{children}</Box>}
+      {value === index && <Box sx={{ pt: 1.25 }}>{children}</Box>}
     </div>
   );
 }
 
 export default function AdminManagementPanel({ defaultTab = 0 }) {
+  const { isSuperAdmin } = useAuth();
   const location = useLocation();
   const [value, setValue] = useState(defaultTab);
 
@@ -46,20 +50,18 @@ export default function AdminManagementPanel({ defaultTab = 0 }) {
     else if (tabParam === 'users') setValue(1);
     else if (tabParam === 'departments') setValue(2);
     else if (tabParam === 'rooms') setValue(3);
-  }, [location.search]);
+    else if (tabParam === 'rbac' && isSuperAdmin) setValue(4);
+  }, [location.search, isSuperAdmin]);
 
   const handleChange = (event, newValue) => {
     setValue(newValue);
   };
 
   return (
-    <Container maxWidth="xl" sx={{ py: 3, px: { xs: 1.5, sm: 3 } }}>
-      <Box sx={{ mb: 3 }}>
-        <Typography variant="h5" sx={{ fontWeight: 700, color: 'text.primary', mb: 0.5 }}>
+    <Container maxWidth="xl" disableGutters sx={{ pt: 0, pb: 2 }}>
+      <Box sx={{ mb: 1.25 }}>
+        <Typography variant="h6" sx={{ fontWeight: 700, fontSize: { xs: '1.05rem', sm: '1.15rem' }, color: 'text.primary' }}>
           Admin Control Center
-        </Typography>
-        <Typography variant="body2" color="text.secondary">
-          Manage booking approvals, users & roles, department structure, and meeting rooms.
         </Typography>
       </Box>
 
@@ -87,10 +89,13 @@ export default function AdminManagementPanel({ defaultTab = 0 }) {
               },
             }}
           >
-            <Tab icon={<ApprovalsIcon sx={{ fontSize: 20 }} />} iconPosition="start" label="Booking Approvals" id="admin-tab-0" />
-            <Tab icon={<PeopleIcon sx={{ fontSize: 20 }} />} iconPosition="start" label="Users & Roles" id="admin-tab-1" />
-            <Tab icon={<CorporateFareIcon sx={{ fontSize: 20 }} />} iconPosition="start" label="Departments" id="admin-tab-2" />
-            <Tab icon={<MeetingRoomIcon sx={{ fontSize: 20 }} />} iconPosition="start" label="Meeting Rooms" id="admin-tab-3" />
+            <Tab icon={<ApprovalsIcon sx={{ fontSize: 20, color: '#0284C7' }} />} iconPosition="start" label="Booking Approvals" id="admin-tab-0" />
+            <Tab icon={<PeopleIcon sx={{ fontSize: 20, color: '#7C3AED' }} />} iconPosition="start" label="Users & Roles" id="admin-tab-1" />
+            <Tab icon={<CorporateFareIcon sx={{ fontSize: 20, color: '#0D9488' }} />} iconPosition="start" label="Departments" id="admin-tab-2" />
+            <Tab icon={<MeetingRoomIcon sx={{ fontSize: 20, color: '#4F46E5' }} />} iconPosition="start" label="Meeting Rooms" id="admin-tab-3" />
+            {isSuperAdmin && (
+              <Tab icon={<SecurityIcon sx={{ fontSize: 20, color: '#16A34A' }} />} iconPosition="start" label="Roles & Permissions" id="admin-tab-4" />
+            )}
           </Tabs>
         </Box>
 
@@ -110,6 +115,12 @@ export default function AdminManagementPanel({ defaultTab = 0 }) {
           <TabPanel value={value} index={3}>
             <AdminRoomsManagement />
           </TabPanel>
+
+          {isSuperAdmin && (
+            <TabPanel value={value} index={4}>
+              <AdminRolesPermissions />
+            </TabPanel>
+          )}
         </Box>
       </Paper>
     </Container>

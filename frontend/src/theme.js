@@ -15,7 +15,7 @@ export const getTheme = (mode) =>
       },
       success: { main: '#22C55E' },
       error: { main: '#EF4444' },
-      warning: { main: '#F59E0B' },
+      warning: { main: '#4F46E5' },
       info: { main: '#0EA5E9' },
     },
     typography: {

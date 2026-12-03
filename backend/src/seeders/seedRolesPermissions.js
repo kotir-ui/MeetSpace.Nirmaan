@@ -10,12 +10,9 @@ const { sequelize, Role, Permission, RolePermission } = db;
 const defaultRoles = [
   { name: 'Super Admin', description: 'Complete unrestricted access' },
   { name: 'Admin', description: 'Administrative access based on permissions' },
-  {
-    name: 'Department Head',
-    description: 'Manage department bookings and approvals',
-  },
-  { name: 'Employee', description: 'Regular employee access' },
-  { name: 'Viewer', description: 'Read-only access' },
+  { name: 'Portal Admin', description: 'Tier-2 approval, room allocation, and portal operations' },
+  { name: 'Manager', description: 'Department Head / Team Lead: manage department bookings, Tier-1 approvals, and cancellations' },
+  { name: 'Employee', description: 'Regular employee self-service booking access' },
 ];
 
 const defaultPermissions = [
@@ -110,22 +107,20 @@ const defaultPermissions = [
 
 // Define which roles get which permissions
 const rolePermissionMap = {
-  'Super Admin': defaultPermissions.map((p) => `${p.module}:${p.action}`), // All
+  'Super Admin': defaultPermissions.map((p) => `${p.module}:${p.action}`), // All 57 (immutable)
 
-  Admin: [
-    // Dashboard
+  // Admin starts with all 57/57 permissions; Super Admin can dynamically revoke/re-grant any
+  Admin: defaultPermissions.map((p) => `${p.module}:${p.action}`),
+
+  'Portal Admin': [
     'Dashboard:View',
     'Dashboard:Export',
     'Calendar:View',
-
-    // Phase 3: Rooms
     'MeetingRooms:View',
     'MeetingRooms:Create',
     'MeetingRooms:Edit',
     'MeetingRooms:Maintenance',
     'MeetingRooms:Export',
-
-    // Phase 4: Bookings
     'Bookings:View',
     'Bookings:Create',
     'Bookings:Edit',
@@ -135,6 +130,42 @@ const rolePermissionMap = {
     'Bookings:ViewAvailability',
     'Bookings:SearchRooms',
     'Bookings:ViewOccupancy',
+    'Approvals:View',
+    'Approvals:Approve',
+    'Approvals:Reject',
+    'Approvals:Comment',
+    'Approvals:ViewHistory',
+    'Notifications:View',
+    'Notifications:MarkRead',
+    'Notifications:Delete',
+    'MyBookings:View',
+    'MyBookings:Edit',
+    'MyBookings:Cancel',
+    'ApprovalRequests:View',
+    'ApprovalRequests:Approve',
+    'ApprovalRequests:Reject',
+    'Departments:View',
+    'Users:View',
+    'Reports:View',
+    'Reports:Export',
+    'ActivityLogs:View',
+  ],
+
+  Manager: [
+    'Dashboard:View',
+    'Calendar:View',
+
+    // Phase 3: Rooms
+    'MeetingRooms:View',
+
+    // Phase 4: Bookings
+    'Bookings:View',
+    'Bookings:Create',
+    'Bookings:Edit',
+    'Bookings:Submit',
+    'Bookings:Cancel',
+    'Bookings:ViewAvailability',
+    'Bookings:SearchRooms',
 
     // Phase 5: Approvals & Notifications
     'Approvals:View',
@@ -146,57 +177,16 @@ const rolePermissionMap = {
     'Notifications:MarkRead',
 
     // Legacy
-    'MyBookings:View',
-    'ApprovalRequests:View',
-    'ApprovalRequests:Approve',
-    'ApprovalRequests:Reject',
-
-    // Master data
-    'Departments:View',
-    'Departments:Create',
-    'Departments:Edit',
-    'Users:View',
-    'Users:Create',
-    'Users:Edit',
-    'RolesPermissions:View',
-
-    // Reports
-    'Reports:View',
-    'Reports:Export',
-    'ActivityLogs:View',
-    'Settings:View',
-  ],
-
-  'Department Head': [
-    'Dashboard:View',
-    'Calendar:View',
-
-    // Phase 3: Rooms
-    'MeetingRooms:View',
-
-    // Phase 4: Bookings
-    'Bookings:View',
-    'Bookings:Create',
-    'Bookings:Edit',
-    'Bookings:Submit',
-    'Bookings:Cancel',
-    'Bookings:ViewAvailability',
-    'Bookings:SearchRooms',
-
-    // Phase 5: Approvals & Notifications
-    'Approvals:View',
-    'Approvals:Approve',
-    'Approvals:Comment',
-    'Approvals:ViewHistory',
-    'Notifications:View',
-    'Notifications:MarkRead',
-
-    // Legacy
     'BookingRoom:View',
+    'BookingRoom:Create',
+    'BookingRoom:Edit',
+    'BookingRoom:Cancel',
     'MyBookings:View',
+    'MyBookings:Edit',
     'MyBookings:Cancel',
     'ApprovalRequests:View',
     'ApprovalRequests:Approve',
+    'ApprovalRequests:Reject',
 
     'Reports:View',
   ],
@@ -230,16 +220,6 @@ const rolePermissionMap = {
     'MyBookings:View',
     'MyBookings:Edit',
     'MyBookings:Cancel',
-  ],
-
-  Viewer: [
-    'Dashboard:View',
-    'Calendar:View',
-    'MeetingRooms:View',
-    'Bookings:View',
-    'Bookings:ViewAvailability',
-    'Bookings:SearchRooms',
-    'Notifications:View',
   ],
 };
 

@@ -317,9 +317,11 @@ export default function BookingDashboard() {
         </Alert>
       )}
 
-      <Box sx={{ mb: 3 }}>
-        <Typography variant="h5" sx={{ fontWeight: 800 }}>Room Schedule & Available Slots</Typography>
-        <Typography variant="body2" color="text.secondary">
+      <Box sx={{ mb: 2 }}>
+        <Typography variant="h6" sx={{ fontWeight: 700, fontSize: { xs: '1.05rem', sm: '1.15rem' }, color: 'text.primary' }}>
+          Room Schedule &amp; Available Slots
+        </Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ fontSize: '0.82rem' }}>
           Check live time slot availability for each meeting room and book instantly.
         </Typography>
       </Box>
@@ -335,7 +337,7 @@ export default function BookingDashboard() {
           <StatCard title="Total Slots" value={totalSlotsCount} icon={AccessTimeIcon} color="#6366f1" />
         </Grid>
         <Grid item xs={12} sm={6} md={4} lg={2}>
-          <StatCard title="Booked Slots" value={totalBookedSlotsCount} icon={EventNoteIcon} color="#ff9800" />
+          <StatCard title="Booked Slots" value={totalBookedSlotsCount} icon={EventNoteIcon} color="#4F46E5" />
         </Grid>
         <Grid item xs={12} sm={6} md={4} lg={2}>
           <StatCard title="Free Slots" value={totalAvailableSlotsCount} icon={CheckCircleIcon} color="#059669" />
@@ -349,8 +351,10 @@ export default function BookingDashboard() {
         <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1.5} sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'background.paper' }}>
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={{ xs: 0.75, md: 2 }} alignItems={{ md: 'center' }}>
             <Box>
-              <Typography sx={{ fontWeight: 800 }}>Meeting Rooms & Time Slots</Typography>
-              <Typography variant="body2" color="text.secondary">
+              <Typography sx={{ fontWeight: 700, fontSize: { xs: '0.9rem', sm: '0.98rem' } }}>
+                Meeting Rooms &amp; Time Slots
+              </Typography>
+              <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.75rem', display: 'block' }}>
                 {(() => {
                   try {
                     const [y, m, d] = dateString.split('-').map(Number);

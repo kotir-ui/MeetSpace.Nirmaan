@@ -44,7 +44,7 @@ import { computeDynamicStatus } from '../../utils/bookingStatusHelper.js';
 
 export default function MyBookings() {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
   const [bookings, setBookings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filterMode, setFilterMode] = useState('all'); // 'all' or 'my'
@@ -88,25 +88,46 @@ export default function MyBookings() {
     setDetailsOpen(true);
   };
 
+  const userRole = user?.role?.name || user?.role || '';
+  const canCancelBooking = (booking) => {
+    if (!booking || !['pending_department_head', 'pending_hr', 'confirmed'].includes(booking.status)) {
+      return false;
+    }
+    if (!hasPermission('Bookings:Cancel')) return false;
+    if (['Super Admin', 'Admin', 'Portal Admin'].includes(userRole)) return true;
+    if (Number(booking.organizer_id) === Number(user?.id)) return true;
+    const bookingDeptId = booking.department_id || booking.organizer?.department_id;
+    if (
+      ['Manager', 'Department Head', 'Department Manager'].includes(userRole) &&
+      bookingDeptId &&
+      Number(bookingDeptId) === Number(user?.department_id)
+    ) {
+      return true;
+    }
+    return false;
+  };
+
   const handleCancelBooking = async () => {
     try {
       await bookingApi.cancelBooking(selectedBooking.id, {
         reason: cancellationReason,
       });
       setCancelDialogOpen(false);
+      setDetailsOpen(false);
       setCancellationReason('');
       fetchBookings();
     } catch (error) {
       console.error('Error cancelling booking:', error);
+      alert(error.response?.data?.error || error.response?.data?.message || 'Failed to cancel booking');
     }
   };
 
   const getStatusColor = (status) => {
     const statusColors = {
       confirmed: '#16A34A',
-      pending_department_head: '#D97706',
-      pending_manager: '#D97706',
-      pending: '#D97706',
+      pending_department_head: '#4F46E5',
+      pending_manager: '#4F46E5',
+      pending: '#4F46E5',
       pending_hr: '#2563EB',
       rejected: '#DC2626',
       cancelled: '#6B7280',
@@ -156,7 +177,13 @@ export default function MyBookings() {
     <Box sx={{ pb: 3 }}>
       {/* Header controls & Tabs */}
       <Paper sx={{ mb: 2.5, p: 2, borderRadius: 2, border: '1px solid', borderColor: 'divider' }} elevation={0}>
-        <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={2}>
+        <Stack
+          direction={{ xs: 'column', md: 'row' }}
+          justifyContent="space-between"
+          alignItems={{ xs: 'stretch', md: 'center' }}
+          spacing={1.5}
+          sx={{ flexWrap: { md: 'nowrap' } }}
+        >
           <Tabs
             value={filterMode}
             onChange={(e, val) => {
@@ -165,6 +192,7 @@ export default function MyBookings() {
             }}
             sx={{
               minHeight: 40,
+              flexShrink: 0,
               '& .MuiTab-root': {
                 minHeight: 40,
                 textTransform: 'none',
@@ -172,17 +200,23 @@ export default function MyBookings() {
                 fontSize: '0.9rem',
                 borderRadius: 1.5,
                 px: 2,
+                whiteSpace: 'nowrap',
               },
             }}
           >
-            <Tab label="All Bookings" value="all" icon={<EventAvailableIcon sx={{ fontSize: 18 }} />} iconPosition="start" />
-            <Tab label="My Bookings" value="my" icon={<PersonIcon sx={{ fontSize: 18 }} />} iconPosition="start" />
+            <Tab label="All Bookings" value="all" icon={<EventAvailableIcon sx={{ fontSize: 18, color: '#2563EB' }} />} iconPosition="start" />
+            <Tab label="My Bookings" value="my" icon={<PersonIcon sx={{ fontSize: 18, color: '#7C3AED' }} />} iconPosition="start" />
           </Tabs>
 
-          <Stack direction="row" spacing={1.5} alignItems="center">
+          <Stack
+            direction="row"
+            spacing={1.5}
+            alignItems="center"
+            sx={{ flexShrink: 0, width: { xs: '100%', md: 'auto' }, flexWrap: 'nowrap' }}
+          >
             <TextField
               size="small"
-              placeholder="Search meetings, rooms, organizers..."
+              placeholder="Search meetings, rooms..."
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
@@ -195,19 +229,28 @@ export default function MyBookings() {
                   </InputAdornment>
                 ),
               }}
-              sx={{ minWidth: 260 }}
+              sx={{
+                flex: { xs: 1, md: '0 0 auto' },
+                width: { md: 240 },
+                '& .MuiOutlinedInput-root': {
+                  height: 40,
+                  borderRadius: '12px',
+                },
+              }}
             />
             <Button
               variant="contained"
               size="small"
               startIcon={<AddIcon />}
-              onClick={() => navigate('/meeting-room/calendar')}
+              onClick={() => navigate('/meeting-room/book')}
               sx={{
-                borderRadius: 1.5,
+                borderRadius: '12px',
                 textTransform: 'none',
                 fontWeight: 700,
-                px: 2,
+                px: 2.25,
                 height: 40,
+                whiteSpace: 'nowrap',
+                flexShrink: 0,
                 background: 'linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%)',
               }}
             >
@@ -217,7 +260,7 @@ export default function MyBookings() {
         </Stack>
 
         {/* Status Filter Badges */}
-        <Stack direction="row" spacing={1} sx={{ mt: 2, flexWrap: 'wrap', gap: 1 }}>
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1.5, flexWrap: { xs: 'wrap', lg: 'nowrap' }, gap: 1 }}>
           <Chip
             label={`All (${bookings.length})`}
             size="small"
@@ -243,7 +286,7 @@ export default function MyBookings() {
             color={statusFilter === 'pending' ? 'warning' : 'default'}
             variant={statusFilter === 'pending' ? 'filled' : 'outlined'}
             onClick={() => { setStatusFilter('pending'); setPage(0); }}
-            sx={{ fontWeight: 700, borderColor: '#FCD34D', color: statusFilter === 'pending' ? '#fff' : '#D97706' }}
+            sx={{ fontWeight: 700, borderColor: '#A5B4FC', color: statusFilter === 'pending' ? '#fff' : '#4F46E5' }}
           />
           <Chip
             label="Ongoing"
@@ -359,7 +402,7 @@ export default function MyBookings() {
                             >
                               Details
                             </Button>
-                            {(booking.status?.startsWith('pending') || booking.status === 'confirmed') && (
+                            {canCancelBooking(booking) && (
                               <Button
                                 size="small"
                                 variant="outlined"
@@ -502,6 +545,19 @@ export default function MyBookings() {
           )}
         </DialogContent>
         <DialogActions sx={{ p: 2 }}>
+          {selectedBooking && canCancelBooking(selectedBooking) && (
+            <Button
+              onClick={() => {
+                setDetailsOpen(false);
+                setCancelDialogOpen(true);
+              }}
+              color="error"
+              variant="outlined"
+              sx={{ borderRadius: 1.5, textTransform: 'none', fontWeight: 600, mr: 'auto' }}
+            >
+              Cancel Booking
+            </Button>
+          )}
           <Button onClick={() => setDetailsOpen(false)} variant="outlined" sx={{ borderRadius: 1.5, textTransform: 'none' }}>
             Close
           </Button>

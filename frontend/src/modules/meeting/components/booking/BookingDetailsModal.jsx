@@ -16,30 +16,47 @@ import {
   TableRow,
   Alert,
   CircularProgress,
+  TextField,
 } from '@mui/material';
-import axios from 'axios';
+import api from '../../../../api/client.js';
+import { useAuth } from '../../../../context/AuthContext.jsx';
 import BookingStatusChip from './BookingStatusChip.jsx';
 
 const BookingDetailsModal = ({ open, booking, onClose, onUpdate }) => {
+  const { user, hasPermission } = useAuth();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [cancelling, setCancelling] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
 
   if (!booking) return null;
 
-  const handleCancel = async () => {
-    if (!window.confirm('Are you sure you want to cancel this booking?')) return;
+  const userRole = user?.role?.name || user?.role || '';
+  const bookingDeptId = booking.department_id || booking.organizer?.department_id;
+  const canCancel =
+    ['pending_department_head', 'pending_hr', 'confirmed'].includes(booking.status) &&
+    hasPermission('Bookings:Cancel') &&
+    (['Super Admin', 'Admin', 'Portal Admin'].includes(userRole) ||
+      Number(booking.organizer_id) === Number(user?.id) ||
+      (['Manager', 'Department Head', 'Department Manager'].includes(userRole) &&
+        bookingDeptId &&
+        Number(bookingDeptId) === Number(user?.department_id)));
 
+  const handleCancel = async () => {
     try {
       setCancelling(true);
-      await axios.delete(`/api/booking/bookings/${booking.id}`, {
-        data: { reason: 'User cancelled' },
+      setError(null);
+      await api.delete(`/booking/bookings/${booking.id}`, {
+        data: { reason: cancelReason || 'Cancelled by user' },
       });
       setCancelling(false);
+      setConfirmCancel(false);
+      setCancelReason('');
       onUpdate?.();
       onClose();
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to cancel booking');
+      setError(err.response?.data?.error || err.response?.data?.message || 'Failed to cancel booking');
       setCancelling(false);
     }
   };
@@ -222,20 +239,54 @@ const BookingDetailsModal = ({ open, booking, onClose, onUpdate }) => {
               </Box>
             </Box>
           )}
+          {/* Cancellation Reason Prompt */}
+          {confirmCancel && (
+            <Box sx={{ mt: 1, p: 1.5, borderRadius: 1.5, border: '1px solid', borderColor: 'error.light', bgcolor: 'action.hover' }}>
+              <Typography variant="body2" sx={{ fontWeight: 600, mb: 1, color: 'error.main' }}>
+                Confirm Booking Cancellation
+              </Typography>
+              <TextField
+                label="Cancellation Reason (optional)"
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                fullWidth
+                size="small"
+                multiline
+                rows={2}
+                placeholder="Enter reason for cancelling..."
+              />
+            </Box>
+          )}
         </Stack>
       </DialogContent>
 
       <DialogActions sx={{ p: 2 }}>
         <Button onClick={onClose}>Close</Button>
-        {['pending_department_head', 'pending_hr'].includes(booking.status) && (
+        {canCancel && !confirmCancel && (
           <Button
-            onClick={handleCancel}
+            onClick={() => setConfirmCancel(true)}
             color="error"
+            variant="outlined"
             disabled={cancelling || loading}
-            startIcon={cancelling ? <CircularProgress size={20} /> : undefined}
           >
-            {cancelling ? 'Cancelling...' : 'Cancel Booking'}
+            Cancel Booking
           </Button>
+        )}
+        {canCancel && confirmCancel && (
+          <>
+            <Button onClick={() => setConfirmCancel(false)} disabled={cancelling}>
+              Keep Booking
+            </Button>
+            <Button
+              onClick={handleCancel}
+              color="error"
+              variant="contained"
+              disabled={cancelling || loading}
+              startIcon={cancelling ? <CircularProgress size={20} /> : undefined}
+            >
+              {cancelling ? 'Cancelling...' : 'Confirm Cancellation'}
+            </Button>
+          </>
         )}
       </DialogActions>
     </Dialog>

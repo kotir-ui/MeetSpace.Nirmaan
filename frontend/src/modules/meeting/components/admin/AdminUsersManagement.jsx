@@ -29,14 +29,25 @@ import {
   Avatar,
   Stack,
   Typography,
+  InputAdornment,
+  Drawer,
+  Divider,
+  ToggleButton,
+  ToggleButtonGroup,
 } from '@mui/material';
 import {
   PersonAdd as PersonAddIcon,
   Edit as EditIcon,
   Delete as DeleteIcon,
   AdminPanelSettings as RoleIcon,
+  Search as SearchIcon,
+  Clear as ClearIcon,
+  FilterList as FilterListIcon,
+  Security as SecurityIcon,
+  Lock as LockIcon,
 } from '@mui/icons-material';
 import api from '../../../../api/client.js';
+import { useAuth } from '../../../../context/AuthContext.jsx';
 
 const DEFAULT_ROLES = [
   { id: 1, name: 'Super Admin', description: 'Full system control and configuration access' },
@@ -100,7 +111,13 @@ const DEFAULT_USERS = [
 ];
 
 export default function AdminUsersManagement() {
+  const { isSuperAdmin } = useAuth();
   const [users, setUsers] = useState(DEFAULT_USERS);
+  const [permDrawerOpen, setPermDrawerOpen] = useState(false);
+  const [permUser, setPermUser] = useState(null);
+  const [userDetailedPerms, setUserDetailedPerms] = useState([]);
+  const [permLoading, setPermLoading] = useState(false);
+  const [permSaving, setPermSaving] = useState(false);
   const [departments, setDepartments] = useState([]);
   const [roles, setRoles] = useState(DEFAULT_ROLES);
   const [loading, setLoading] = useState(false);
@@ -108,6 +125,9 @@ export default function AdminUsersManagement() {
   const [success, setSuccess] = useState('');
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [roleFilter, setRoleFilter] = useState('ALL');
+  const [departmentFilter, setDepartmentFilter] = useState('ALL');
   const [form, setForm] = useState({
     employee_id: '',
     email: '',
@@ -169,6 +189,45 @@ export default function AdminUsersManagement() {
     }
   };
 
+  const openPermissionsDrawer = async (targetUser) => {
+    setPermUser(targetUser);
+    setPermDrawerOpen(true);
+    setPermLoading(true);
+    try {
+      const res = await api.get(`/users/${targetUser.id}/access-preview`);
+      setUserDetailedPerms(res.data?.data?.detailedPermissions || []);
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to load user permissions');
+    } finally {
+      setPermLoading(false);
+    }
+  };
+
+  const handleOverrideChange = (permId, nextStatus) => {
+    if (!nextStatus) return;
+    setUserDetailedPerms((prev) =>
+      prev.map((p) => (p.id === permId ? { ...p, overrideStatus: nextStatus === 'inherit' ? null : nextStatus } : p))
+    );
+  };
+
+  const handleSaveUserOverrides = async () => {
+    if (!permUser) return;
+    try {
+      setPermSaving(true);
+      const overrides = userDetailedPerms.map((p) => ({
+        permissionId: p.id,
+        status: p.overrideStatus || 'inherit',
+      }));
+      const res = await api.put(`/users/${permUser.id}/permissions`, { overrides });
+      setSuccess(res.data?.message || 'User permission overrides saved');
+      setPermDrawerOpen(false);
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to save user permission overrides');
+    } finally {
+      setPermSaving(false);
+    }
+  };
+
   const handleOpen = (user = null) => {
     if (user) {
       setEditingId(user.id);
@@ -217,28 +276,38 @@ export default function AdminUsersManagement() {
       setError('');
 
       // Validation
-      if (!form.email || !form.first_name || !form.role_id) {
-        setError('Please fill in required fields (Email, First Name, Role)');
+      const trimmedEmail = (form.email || '').trim();
+      const trimmedFirstName = (form.first_name || '').trim();
+
+      if (!trimmedEmail || !trimmedFirstName || !form.role_id) {
+        setError('Please fill in required fields: Email Address, First Name, and Role');
         setLoading(false);
         return;
       }
 
-      if (!editingId && !form.password) {
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(trimmedEmail)) {
+        setError('Please enter a valid email address (e.g. name@nirmaan.org)');
+        setLoading(false);
+        return;
+      }
+
+      if (!editingId && (!form.password || form.password.length < 6)) {
         setError('Password is required for new users (min 6 characters)');
         setLoading(false);
         return;
       }
 
-      const fullName = `${form.first_name} ${form.last_name}`.trim();
+      const fullName = `${trimmedFirstName} ${(form.last_name || '').trim()}`.trim();
       const payload = {
         employee_id: form.employee_id || `EMP${Math.floor(1000 + Math.random() * 9000)}`,
         name: fullName,
-        email: form.email,
-        first_name: form.first_name,
-        last_name: form.last_name,
+        email: trimmedEmail,
+        first_name: trimmedFirstName,
+        last_name: (form.last_name || '').trim(),
         designation: form.designation || null,
-        role_id: parseInt(form.role_id),
-        department_id: form.department_id ? parseInt(form.department_id) : null,
+        role_id: parseInt(form.role_id, 10),
+        department_id: form.department_id ? parseInt(form.department_id, 10) : null,
       };
 
       if (form.password) {
@@ -261,6 +330,42 @@ export default function AdminUsersManagement() {
       setLoading(false);
     }
   };
+
+  // Filtered users calculation
+  const filteredUsers = users.filter((u) => {
+    const displayName = u.name || `${u.first_name || ''} ${u.last_name || ''}`.trim() || '';
+    const email = u.email || '';
+    const empId = u.employee_id || '';
+    const searchLower = searchTerm.toLowerCase().trim();
+
+    const matchesSearch =
+      !searchLower ||
+      displayName.toLowerCase().includes(searchLower) ||
+      email.toLowerCase().includes(searchLower) ||
+      empId.toLowerCase().includes(searchLower);
+
+    if (!matchesSearch) return false;
+
+    if (roleFilter !== 'ALL') {
+      const userRoleId = u.role_id || u.role?.id;
+      const userRoleName = roles.find((r) => r.id === u.role_id)?.name || u.role?.name || (typeof u.role === 'string' ? u.role : '');
+      const matchesRole =
+        String(userRoleId) === String(roleFilter) ||
+        userRoleName?.toLowerCase() === String(roleFilter).toLowerCase();
+      if (!matchesRole) return false;
+    }
+
+    if (departmentFilter !== 'ALL') {
+      const userDeptId = u.department_id || u.departmentGroup?.id || u.department?.id;
+      const userDeptName = departments.find((d) => d.id === u.department_id)?.name || u.departmentGroup?.name || u.department?.name || (typeof u.department === 'string' ? u.department : '');
+      const matchesDept =
+        String(userDeptId) === String(departmentFilter) ||
+        userDeptName?.toLowerCase() === String(departmentFilter).toLowerCase();
+      if (!matchesDept) return false;
+    }
+
+    return true;
+  });
 
   const handleDelete = async (id) => {
     if (!window.confirm('Are you sure you want to delete this user?')) return;
@@ -299,13 +404,12 @@ export default function AdminUsersManagement() {
         <CardHeader
           title={
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <RoleIcon color="primary" />
-              <Typography variant="h6" sx={{ fontWeight: 600 }}>
+              <RoleIcon color="primary" sx={{ fontSize: 20 }} />
+              <Typography variant="subtitle1" sx={{ fontWeight: 600, fontSize: { xs: '0.95rem', sm: '1rem' } }}>
                 Users & Role Assignments
               </Typography>
             </Box>
           }
-          subheader="Create users and assign system roles (Super Admin, Admin, Manager, Employee)"
           action={
             <Button
               variant="contained"
@@ -320,10 +424,134 @@ export default function AdminUsersManagement() {
         <CardContent sx={{ pt: 0 }}>
           {loading && <CircularProgress size={28} sx={{ my: 2, display: 'block', mx: 'auto' }} />}
 
+          {/* Filter Bar */}
+          <Box sx={{ mb: 2.5, p: 1.5, bgcolor: 'action.hover', borderRadius: 2, border: '1px solid', borderColor: 'divider' }}>
+            <Box
+              sx={{
+                display: 'flex',
+                flexDirection: { xs: 'column', sm: 'row' },
+                flexWrap: 'wrap',
+                gap: 1.5,
+                alignItems: 'center',
+              }}
+            >
+              <TextField
+                placeholder="Search by name, email, or employee ID..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                size="small"
+                sx={{
+                  flex: { xs: '1 1 100%', sm: '1 1 220px' },
+                  minWidth: { xs: '100%', sm: 180 },
+                  bgcolor: 'background.paper',
+                  borderRadius: 1,
+                }}
+                InputProps={{
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <SearchIcon fontSize="small" color="action" />
+                    </InputAdornment>
+                  ),
+                  endAdornment: searchTerm ? (
+                    <InputAdornment position="end">
+                      <IconButton size="small" onClick={() => setSearchTerm('')} edge="end">
+                        <ClearIcon fontSize="small" />
+                      </IconButton>
+                    </InputAdornment>
+                  ) : null,
+                }}
+              />
+
+              <FormControl
+                size="small"
+                sx={{
+                  flex: { xs: '1 1 100%', sm: '0 0 auto' },
+                  minWidth: { xs: '100%', sm: 140 },
+                  bgcolor: 'background.paper',
+                  borderRadius: 1,
+                }}
+              >
+                <InputLabel>Role</InputLabel>
+                <Select
+                  value={roleFilter}
+                  onChange={(e) => setRoleFilter(e.target.value)}
+                  label="Role"
+                >
+                  <MenuItem value="ALL">All Roles</MenuItem>
+                  {roles.map((r) => (
+                    <MenuItem key={r.id} value={r.name}>
+                      {r.name}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+
+              <FormControl
+                size="small"
+                sx={{
+                  flex: { xs: '1 1 100%', sm: '0 0 auto' },
+                  minWidth: { xs: '100%', sm: 160 },
+                  bgcolor: 'background.paper',
+                  borderRadius: 1,
+                }}
+              >
+                <InputLabel>Department</InputLabel>
+                <Select
+                  value={departmentFilter}
+                  onChange={(e) => setDepartmentFilter(e.target.value)}
+                  label="Department"
+                >
+                  <MenuItem value="ALL">All Departments</MenuItem>
+                  {departments.map((d) => (
+                    <MenuItem key={d.id} value={d.name}>
+                      {d.name}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+
+              {(searchTerm || roleFilter !== 'ALL' || departmentFilter !== 'ALL') && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  startIcon={<ClearIcon fontSize="small" />}
+                  onClick={() => {
+                    setSearchTerm('');
+                    setRoleFilter('ALL');
+                    setDepartmentFilter('ALL');
+                  }}
+                  sx={{
+                    textTransform: 'none',
+                    whiteSpace: 'nowrap',
+                    height: 40,
+                    px: 1.5,
+                    flexShrink: 0,
+                    width: { xs: '100%', sm: 'auto' },
+                  }}
+                >
+                  Clear Filters
+                </Button>
+              )}
+            </Box>
+
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: 1, px: 0.5 }}>
+              <Typography variant="caption" color="text.secondary">
+                Showing <strong>{filteredUsers.length}</strong> of {users.length} users
+              </Typography>
+              {(searchTerm || roleFilter !== 'ALL' || departmentFilter !== 'ALL') && (
+                <Typography variant="caption" color="primary" sx={{ fontWeight: 500 }}>
+                  Filters applied
+                </Typography>
+              )}
+            </Box>
+          </Box>
+
           <TableContainer>
             <Table>
               <TableHead>
                 <TableRow sx={{ bgcolor: 'action.hover' }}>
+                  <TableCell sx={{ fontWeight: 600, width: 60 }} align="center">S.No</TableCell>
                   <TableCell sx={{ fontWeight: 600 }}>User</TableCell>
                   <TableCell sx={{ fontWeight: 600 }}>Emp ID</TableCell>
                   <TableCell sx={{ fontWeight: 600 }}>Role</TableCell>
@@ -332,7 +560,7 @@ export default function AdminUsersManagement() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {users.map((u) => {
+                {filteredUsers.map((u, index) => {
                   const roleName = roles.find((r) => r.id === u.role_id)?.name || u.role?.name || (typeof u.role === 'string' ? u.role : 'Employee');
                   const deptName = departments.find((d) => d.id === u.department_id)?.name || u.departmentGroup?.name || u.department?.name || (typeof u.department === 'string' ? u.department : '-');
                   const chipProps = getRoleChipColor(roleName);
@@ -340,6 +568,9 @@ export default function AdminUsersManagement() {
 
                   return (
                     <TableRow key={u.id} hover>
+                      <TableCell align="center" sx={{ color: 'text.secondary', fontWeight: 600 }}>
+                        {index + 1}
+                      </TableCell>
                       <TableCell>
                         <Stack direction="row" spacing={1.5} alignItems="center">
                           <Avatar sx={{ width: 34, height: 34, bgcolor: 'primary.main', fontSize: '0.875rem' }}>
@@ -375,6 +606,20 @@ export default function AdminUsersManagement() {
                         </Typography>
                       </TableCell>
                       <TableCell align="center">
+                        {isSuperAdmin && (
+                          <Tooltip title={roleName === 'Super Admin' ? 'Super Admin (57/57 Locked)' : 'User Permission Overrides'}>
+                            <span>
+                              <IconButton
+                                size="small"
+                                onClick={() => openPermissionsDrawer(u)}
+                                color="secondary"
+                                disabled={roleName === 'Super Admin'}
+                              >
+                                <SecurityIcon fontSize="small" />
+                              </IconButton>
+                            </span>
+                          </Tooltip>
+                        )}
                         <Tooltip title="Edit Role & Details">
                           <IconButton
                             size="small"
@@ -403,6 +648,28 @@ export default function AdminUsersManagement() {
 
           {users.length === 0 && !loading && (
             <Alert severity="info" sx={{ mt: 2 }}>No users found. Click "Add New User" to create one.</Alert>
+          )}
+
+          {users.length > 0 && filteredUsers.length === 0 && !loading && (
+            <Alert
+              severity="info"
+              sx={{ mt: 2 }}
+              action={
+                <Button
+                  color="inherit"
+                  size="small"
+                  onClick={() => {
+                    setSearchTerm('');
+                    setRoleFilter('ALL');
+                    setDepartmentFilter('ALL');
+                  }}
+                >
+                  Clear Filters
+                </Button>
+              }
+            >
+              No users match the selected filters.
+            </Alert>
           )}
         </CardContent>
       </Card>
@@ -451,7 +718,7 @@ export default function AdminUsersManagement() {
             </Stack>
 
             <TextField
-              label="Email Address"
+              label="Email Address *"
               name="email"
               value={form.email}
               onChange={handleChange}
@@ -459,16 +726,8 @@ export default function AdminUsersManagement() {
               size="small"
               type="email"
               required
-            />
-
-            <TextField
-              label="Designation (Optional)"
-              name="designation"
-              value={form.designation}
-              onChange={handleChange}
-              fullWidth
-              size="small"
-              placeholder="e.g. Senior Software Engineer"
+              placeholder="e.g. name@nirmaan.org"
+              helperText="Mandatory work email address"
             />
 
             {!editingId && (
@@ -526,6 +785,84 @@ export default function AdminUsersManagement() {
           </Button>
         </DialogActions>
       </Dialog>
+
+      {/* User Access Override Drawer (Super Admin Only) */}
+      <Drawer
+        anchor="right"
+        open={permDrawerOpen}
+        onClose={() => setPermDrawerOpen(false)}
+        PaperProps={{ sx: { width: { xs: '100%', sm: 460 }, p: 2.5 } }}
+      >
+        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
+          <Box>
+            <Typography variant="h6" sx={{ fontWeight: 700, fontSize: '1.05rem' }}>
+              Permission Overrides
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+              {permUser?.name} ({permUser?.email})
+            </Typography>
+          </Box>
+          <Button size="small" onClick={() => setPermDrawerOpen(false)}>Close</Button>
+        </Box>
+        <Divider sx={{ mb: 2 }} />
+        {permLoading ? (
+          <Box sx={{ display: 'flex', justifyContent: 'center', py: 5 }}>
+            <CircularProgress />
+          </Box>
+        ) : (
+          <Box sx={{ flexGrow: 1, overflowY: 'auto', pr: 0.5 }}>
+            <Stack spacing={1.2}>
+              {userDetailedPerms.map((p) => (
+                <Box
+                  key={p.id}
+                  sx={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    p: 1,
+                    borderRadius: 1.5,
+                    border: '1px solid',
+                    borderColor: 'divider',
+                  }}
+                >
+                  <Box>
+                    <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                      {p.module}:{p.action}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      Effective: {p.overrideStatus ? p.overrideStatus : p.granted ? 'granted (role)' : 'denied (role)'}
+                    </Typography>
+                  </Box>
+                  {p.source === 'locked' ? (
+                    <Chip icon={<LockIcon />} label="Locked" size="small" />
+                  ) : (
+                    <ToggleButtonGroup
+                      size="small"
+                      exclusive
+                      value={p.overrideStatus || 'inherit'}
+                      onChange={(e, val) => handleOverrideChange(p.id, val)}
+                    >
+                      <ToggleButton value="inherit" sx={{ textTransform: 'none', px: 1 }}>Role</ToggleButton>
+                      <ToggleButton value="granted" color="success" sx={{ textTransform: 'none', px: 1 }}>Grant</ToggleButton>
+                      <ToggleButton value="denied" color="error" sx={{ textTransform: 'none', px: 1 }}>Revoke</ToggleButton>
+                    </ToggleButtonGroup>
+                  )}
+                </Box>
+              ))}
+            </Stack>
+          </Box>
+        )}
+        <Divider sx={{ my: 2 }} />
+        <Button
+          variant="contained"
+          fullWidth
+          disabled={permLoading || permSaving}
+          onClick={handleSaveUserOverrides}
+          sx={{ textTransform: 'none', fontWeight: 700 }}
+        >
+          {permSaving ? 'Saving Overrides...' : 'Save Permission Overrides'}
+        </Button>
+      </Drawer>
 
       {/* Success Snackbar */}
       <Snackbar

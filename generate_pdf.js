@@ -104,7 +104,7 @@ const htmlContent = `<!DOCTYPE html>
     .badge-blue { background: #dbeafe; color: #1e40af; border: 1px solid #bfdbfe; }
     .badge-green { background: #dcfce7; color: #166534; border: 1px solid #bbf7d0; }
     .badge-purple { background: #f3e8ff; color: #6b21a8; border: 1px solid #e9d5ff; }
-    .badge-amber { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
+    .badge-amber { background: #e0e7ff; color: #3730a3; border: 1px solid #c7d2fe; }
     .badge-rose { background: #ffe4e6; color: #9f1239; border: 1px solid #fecdd3; }
 
     h2 {
@@ -436,27 +436,27 @@ const htmlContent = `<!DOCTYPE html>
       </tr>
       <tr>
         <td><strong>2. Admin</strong></td>
-        <td style="font-weight: bold; color: #1e40af;">39 / 57 (68%)</td>
-        <td>Management & Tier-2 Approvals</td>
-        <td>Manages room inventories, sets maintenance modes, creates users/departments, exports reports, inspects activity logs, and grants <strong>final Tier-2 approval / room reallocation</strong>.</td>
+        <td style="font-weight: bold; color: #1e40af;">57 / 57 (Dynamic)</td>
+        <td>Management &amp; Tier-2 Approvals</td>
+        <td>Starts with full 57/57 operational permissions (dynamically revocable by Super Admin). Manages room inventories, Room Maintenance pauses, users/departments, reports, and <strong>Tier-2 final approval / room reallocation</strong>.</td>
       </tr>
       <tr>
-        <td><strong>3. Department Head</strong></td>
-        <td style="font-weight: bold; color: #b45309;">22 / 57 (39%)</td>
-        <td>Department Scope & Tier-1 Approvals</td>
-        <td>Conducts <strong>Tier-1 approval / rejection</strong> for bookings created by departmental team members, views schedules, comments on requests, and manages department bookings.</td>
+        <td><strong>3. Portal Admin</strong></td>
+        <td style="font-weight: bold; color: #4f46e5;">37 / 57 (65%)</td>
+        <td>Room Operations &amp; Tier-2 Approvals</td>
+        <td>Operates Room Operations (Booking Approvals, Meeting Rooms, Room Maintenance &amp; Booking Pause), exports utilization reports, and performs <strong>Tier-2 final room allocation</strong>.</td>
       </tr>
       <tr>
-        <td><strong>4. Employee</strong></td>
+        <td><strong>4. Manager</strong></td>
+        <td style="font-weight: bold; color: #0284c7;">29 / 57 (51%)</td>
+        <td>Department Scope &amp; Tier-1 Approvals</td>
+        <td>Conducts <strong>Tier-1 approval / rejection</strong> for departmental team requests, views schedules, and can cancel active/pending bookings for employees in their department.</td>
+      </tr>
+      <tr>
+        <td><strong>5. Employee</strong></td>
         <td style="font-weight: bold; color: #15803d;">20 / 57 (35%)</td>
-        <td>Self-Service Booking & Management</td>
-        <td>Checks availability, submits room booking requests, invites attendees, edits/cancels personal bookings, extends active meetings, and manages notifications.</td>
-      </tr>
-      <tr>
-        <td><strong>5. Viewer</strong></td>
-        <td style="font-weight: bold; color: #6b21a8;">7 / 57 (12%)</td>
-        <td>Read-Only Public Schedule</td>
-        <td>Views daily room schedule boards, room availability calendar, room specifications, and personal notification alerts. Cannot create, edit, or approve bookings.</td>
+        <td>Self-Service Booking &amp; Management</td>
+        <td>Checks availability, submits one-time or recurring/custom room booking requests, invites attendees, edits/cancels personal bookings, extends active meetings, and manages notifications.</td>
       </tr>
     </tbody>
   </table>
@@ -583,13 +583,13 @@ const htmlContent = `<!DOCTYPE html>
 
   <div class="page-break"></div>
 
-  <!-- DEPARTMENT HEAD -->
-  <div class="card" style="border-left: 4px solid #f59e0b;">
+  <!-- MANAGER -->
+  <div class="card" style="border-left: 4px solid #4f46e5;">
     <div style="display: flex; justify-content: space-between; align-items: center;">
-      <h4 style="margin: 0; color: #d97706; font-size: 13px;">Department Head (Department Manager) &mdash; 22 Permissions</h4>
-      <span class="badge badge-amber">22 Permissions</span>
+      <h4 style="margin: 0; color: #4f46e5; font-size: 13px;">Manager (Department Head / Team Lead) &mdash; 29 Permissions</h4>
+      <span class="badge badge-amber">29 Permissions</span>
     </div>
-    <p style="font-size: 11px; margin: 4px 0 6px 0; color: #475569;">First-tier approval authority, team reservation supervision, and room schedule auditing:</p>
+    <p style="font-size: 11px; margin: 4px 0 6px 0; color: #475569;">Tier-1 approval authority, team reservation supervision, and department booking cancellation:</p>
     <div class="perm-container">
       <span class="perm-badge perm-badge-mgr">Dashboard:View</span>
       <span class="perm-badge perm-badge-mgr">Calendar:View</span>
@@ -647,21 +647,21 @@ const htmlContent = `<!DOCTYPE html>
     </div>
   </div>
 
-  <!-- VIEWER -->
+  <!-- PORTAL ADMIN -->
   <div class="card" style="border-left: 4px solid #8b5cf6;">
     <div style="display: flex; justify-content: space-between; align-items: center;">
-      <h4 style="margin: 0; color: #7c3aed; font-size: 13px;">Viewer &mdash; 7 Read-Only Permissions</h4>
-      <span class="badge badge-purple">7 Permissions</span>
+      <h4 style="margin: 0; color: #7c3aed; font-size: 13px;">Portal Admin &mdash; 37 Permissions</h4>
+      <span class="badge badge-purple">37 Permissions</span>
     </div>
-    <p style="font-size: 11px; margin: 4px 0 6px 0; color: #475569;">Read-only observer permissions to view room schedules without mutation authority:</p>
+    <p style="font-size: 11px; margin: 4px 0 6px 0; color: #475569;">Room Operations, Tier-2 final room allocation, Room Maintenance &amp; Booking Pause, and utilization reports:</p>
     <div class="perm-container">
-      <span class="perm-badge perm-badge-view">Dashboard:View</span>
+      <span class="perm-badge perm-badge-view">Dashboard:View/Export</span>
       <span class="perm-badge perm-badge-view">Calendar:View</span>
-      <span class="perm-badge perm-badge-view">MeetingRooms:View</span>
-      <span class="perm-badge perm-badge-view">Bookings:View</span>
-      <span class="perm-badge perm-badge-view">Bookings:ViewAvailability</span>
-      <span class="perm-badge perm-badge-view">Bookings:SearchRooms</span>
-      <span class="perm-badge perm-badge-view">Notifications:View</span>
+      <span class="perm-badge perm-badge-view">MeetingRooms:*</span>
+      <span class="perm-badge perm-badge-view">Bookings:*</span>
+      <span class="perm-badge perm-badge-view">Approvals:*</span>
+      <span class="perm-badge perm-badge-view">Reports:View/Export</span>
+      <span class="perm-badge perm-badge-view">ActivityLogs:View</span>
     </div>
   </div>
 
@@ -723,7 +723,7 @@ const htmlContent = `<!DOCTYPE html>
       <li><strong>1. Client Layer:</strong> React 18 Single Page Application, Material UI v5 components, Axios client with Bearer token interceptors, Responsive desktop/tablet/mobile layouts, and LocalStorage session persistence.</li>
       <li><strong>2. Gateway & Security Layer:</strong> Vite dev reverse proxy (<span class="code-pill">:8300 &rarr; :5000</span>), Helmet.js secure response headers, Express Rate Limiter, strict CORS filters, and Morgan logging.</li>
       <li><strong>3. Application Server Layer:</strong> Node.js & Express REST API, JWT authentication & authorization middleware, 5-Role RBAC engine, Booking Controller, Approval Controller, Room Inventory Controller, and Nodemailer SMTP service.</li>
-      <li><strong>4. Persistence Layer:</strong> MySQL Relational Database (XAMPP Port 3307/3306), 25+ synchronized Sequelize models, transactional overlap checks, foreign key cascades, and full audit tables (<span class="code-pill">activity_logs</span>, <span class="code-pill">booking_status_history</span>, <span class="code-pill">approval_history</span>).</li>
+      <li><strong>4. Persistence Layer:</strong> MySQL Relational Database (XAMPP Port 3306, schema <span class="code-pill">Meetspace</span>), 18 synchronized Sequelize models, transactional overlap checks, foreign key cascades, and full audit tables (<span class="code-pill">activity_logs</span>, <span class="code-pill">booking_status_history</span>, <span class="code-pill">approval_history</span>).</li>
     </ul>
   </div>
 
@@ -759,15 +759,15 @@ const htmlContent = `<!DOCTYPE html>
       </tr>
       <tr>
         <td><strong>Database</strong></td>
-        <td><span class="code-pill">127.0.0.1:3307</span> (MySQL)</td>
+        <td><span class="code-pill">127.0.0.1:3306</span> (MySQL)</td>
         <td style="color: #166534; font-weight: bold;">✅ CONNECTED</td>
-        <td>25+ Sequelize models auto-synchronized, test accounts active</td>
+        <td>18 Sequelize models auto-synchronized (<span class="code-pill">Meetspace</span>), dynamic RBAC active</td>
       </tr>
       <tr>
         <td><strong>API Endpoints</strong></td>
-        <td>27 Total Endpoints</td>
+        <td>45+ REST Endpoints</td>
         <td style="color: #166534; font-weight: bold;">✅ 100% VERIFIED</td>
-        <td>Auth, Users, Departments, Rooms, Bookings, Approvals, Notifications</td>
+        <td>Auth, Users, RBAC, Departments, Rooms, Maintenance, Bookings, Approvals, Notifications</td>
       </tr>
     </tbody>
   </table>
@@ -810,6 +810,7 @@ try {
   console.log('PDF successfully generated at:', pdfFilePath);
   const stats = fs.statSync(pdfFilePath);
   console.log('PDF file size:', (stats.size / 1024).toFixed(2), 'KB');
+  if (fs.existsSync(htmlFilePath)) fs.unlinkSync(htmlFilePath);
 } catch (err) {
   console.error('Error generating PDF:', err.message);
   process.exit(1);

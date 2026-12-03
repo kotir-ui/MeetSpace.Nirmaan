@@ -3,7 +3,8 @@ import * as bookingController from '../controllers/bookingController.js';
 import * as approvalController from '../controllers/approvalController.js';
 import * as roomController from '../controllers/roomController.js';
 import * as notificationController from '../controllers/bookingNotificationController.js';
-import { authenticate, authorize } from '../../../middleware/auth.js';
+import { authenticate } from '../../../middleware/auth.js';
+import { requirePermission } from '../../../middleware/authorization.js';
 
 const router = express.Router();
 
@@ -18,16 +19,16 @@ router.get('/bookings/availability', authenticate, bookingController.checkAvaila
 router.get('/dashboard-summary', authenticate, bookingController.getDashboardSummary);
 
 // Create booking
-router.post('/bookings', authenticate, bookingController.createBooking);
+router.post('/bookings', authenticate, requirePermission('Bookings', 'Create'), bookingController.createBooking);
 
 // Get booking details
 router.get('/bookings/:id', authenticate, bookingController.getBookingDetails);
 
 // Update booking
-router.put('/bookings/:id', authenticate, bookingController.updateBooking);
+router.put('/bookings/:id', authenticate, requirePermission('Bookings', 'Edit'), bookingController.updateBooking);
 
 // Cancel booking
-router.delete('/bookings/:id', authenticate, bookingController.cancelBooking);
+router.delete('/bookings/:id', authenticate, requirePermission('Bookings', 'Cancel'), bookingController.cancelBooking);
 
 // Extend booking time
 router.post('/bookings/:id/extend', authenticate, bookingController.extendBooking);
@@ -54,14 +55,18 @@ router.get('/rooms/:id/schedule', authenticate, roomController.getRoomSchedule);
 // Get room details
 router.get('/rooms/:id', authenticate, roomController.getRoomDetails);
 
-// Create room (admin only)
-router.post('/rooms', authenticate, authorize('Super Admin', 'Admin', 'Department Manager'), roomController.createRoom);
+// Create room (permission-guarded)
+router.post('/rooms', authenticate, requirePermission('MeetingRooms', 'Create'), roomController.createRoom);
 
-// Update room (admin only)
-router.put('/rooms/:id', authenticate, authorize('Super Admin', 'Admin', 'Department Manager'), roomController.updateRoom);
+// Update room (permission-guarded)
+router.put('/rooms/:id', authenticate, requirePermission('MeetingRooms', 'Edit'), roomController.updateRoom);
 
-// Delete room (admin only)
-router.delete('/rooms/:id', authenticate, authorize('Super Admin', 'Admin', 'Department Manager'), roomController.deleteRoom);
+// Delete room (permission-guarded)
+router.delete('/rooms/:id', authenticate, requirePermission('MeetingRooms', 'Delete'), roomController.deleteRoom);
+
+// Room maintenance & pause-booking controls
+router.patch('/rooms/:id/maintenance', authenticate, requirePermission('MeetingRooms', 'Maintenance'), roomController.updateRoomMaintenance);
+router.delete('/rooms/:id/maintenance/:windowId', authenticate, requirePermission('MeetingRooms', 'Maintenance'), roomController.removeMaintenanceWindow);
 
 // ===== APPROVALS =====
 // Get pending approvals for current user
@@ -77,10 +82,10 @@ router.get('/approvals/stats', authenticate, approvalController.getApprovalStats
 router.get('/approvals/history/:bookingId', authenticate, approvalController.getApprovalHistory);
 
 // Approve booking
-router.post('/approvals/:id/approve', authenticate, approvalController.approveBooking);
+router.post('/approvals/:id/approve', authenticate, requirePermission('Approvals', 'Approve'), approvalController.approveBooking);
 
 // Reject booking
-router.post('/approvals/:id/reject', authenticate, approvalController.rejectBooking);
+router.post('/approvals/:id/reject', authenticate, requirePermission('Approvals', 'Reject'), approvalController.rejectBooking);
 
 // ===== NOTIFICATIONS =====
 // Get unread count (MUST come before :id routes)

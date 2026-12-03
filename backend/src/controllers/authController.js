@@ -4,6 +4,7 @@ import db from '../models/index.js';
 import { logActivity } from '../utils/activity.js';
 import { getSettingsMap, isFeatureEnabled } from './settingsController.js';
 import { createNotification } from './notificationController.js';
+import { getEffectivePermissionKeys } from '../middleware/authorization.js';
 import { OAuth2Client } from 'google-auth-library';
 
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
@@ -112,6 +113,7 @@ export const login = async (req, res, next) => {
         } catch (_) {}
 
         const token = signToken(user);
+        const permissions = await getEffectivePermissionKeys(user.id);
         return res.json({
           token,
           user: {
@@ -124,6 +126,7 @@ export const login = async (req, res, next) => {
             status: user.status,
             mobile: user.mobile,
             designation: user.designation,
+            permissions,
           },
         });
       }
@@ -211,6 +214,7 @@ export const googleLogin = async (req, res, next) => {
     } catch (_) {}
 
     const jwtToken = signToken(user);
+    const permissions = await getEffectivePermissionKeys(user.id);
     return res.json({
       token: jwtToken,
       user: {
@@ -223,6 +227,7 @@ export const googleLogin = async (req, res, next) => {
         status: user.status,
         mobile: user.mobile,
         designation: user.designation,
+        permissions,
       },
     });
 
@@ -243,12 +248,12 @@ export const register = async (req, res, next) => {
       return res.status(409).json({ message: 'Email already registered' });
     }
 
-    const viewerRole = await Role.findOne({ where: { name: 'Viewer' } });
+    const defaultRole = await Role.findOne({ where: { name: 'Employee' } });
     const user = await User.create({
       name,
       email,
       password,
-      role_id: role_id || viewerRole?.id,
+      role_id: role_id || defaultRole?.id,
     });
 
     await logActivity(req, 'REGISTER', 'user', `Created user ${email}`);
@@ -259,6 +264,7 @@ export const register = async (req, res, next) => {
 };
 
 export const me = async (req, res) => {
+  const permissions = await getEffectivePermissionKeys(req.user.id);
   res.json({
     id: req.user.id,
     name: req.user.name,
@@ -269,6 +275,7 @@ export const me = async (req, res) => {
     status: req.user.status,
     mobile: req.user.mobile,
     designation: req.user.designation,
+    permissions,
   });
 };
 

@@ -138,16 +138,35 @@ export const createRoom = async (req, res) => {
       facilities = [],
     } = req.body;
 
+    const roomNumber = room_number || req.body.roomNumber;
+    const buildingName = building || location || 'Main Building';
+    const locationName = location || building || `${buildingName} Floor ${floor !== undefined ? floor : 1}`;
+    const floorNum = floor !== undefined && floor !== '' ? parseInt(floor, 10) : 1;
+    const roomCapacity = capacity ? parseInt(capacity, 10) : null;
+
+    // Normalize room_type
+    const normalizeType = (t) => {
+      if (!t) return 'meeting_room';
+      const s = String(t).toLowerCase().trim().replace(/[\s_-]+/g, '');
+      if (s.includes('conf')) return 'conference_room';
+      if (s.includes('board')) return 'board_room';
+      if (s.includes('train')) return 'training_room';
+      if (s.includes('interv')) return 'interview_room';
+      if (s.includes('hud') || s.includes('disc')) return 'discussion_room';
+      if (['conference_room', 'board_room', 'training_room', 'interview_room', 'meeting_room', 'discussion_room'].includes(t)) return t;
+      return 'meeting_room';
+    };
+
     // Validation
-    if (!name || !room_number || !building || !floor === undefined || !capacity) {
+    if (!name || !roomNumber || !roomCapacity || isNaN(floorNum) || isNaN(roomCapacity)) {
       return res.status(400).json({
         success: false,
-        message: 'Missing required fields: name, room_number, building, floor, capacity',
+        message: 'Missing required fields: name, room_number, and capacity are required',
       });
     }
 
     // Check if room_number already exists
-    const existingRoom = await MeetingRoom.findOne({ where: { room_number } });
+    const existingRoom = await MeetingRoom.findOne({ where: { room_number: roomNumber } });
     if (existingRoom) {
       return res.status(409).json({
         success: false,
@@ -179,13 +198,13 @@ export const createRoom = async (req, res) => {
 
     // Create room
     const newRoom = await MeetingRoom.create({
-      name,
-      room_number,
-      building,
-      floor,
-      room_type: room_type || 'meeting_room',
-      capacity,
-      location: location || `${building} Floor ${floor}`,
+      name: name.trim(),
+      room_number: roomNumber.trim(),
+      building: buildingName.trim(),
+      floor: floorNum,
+      room_type: normalizeType(room_type),
+      capacity: roomCapacity,
+      location: locationName.trim(),
       room_manager_id: room_manager_id || null,
       owning_department_id: owning_department_id || null,
       image_url: image_url || null,

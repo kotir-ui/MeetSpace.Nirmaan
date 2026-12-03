@@ -54,9 +54,21 @@ const TimeSlots = [
   '03:00 PM', '03:30 PM', '04:00 PM', '04:30 PM', '05:00 PM', '05:30 PM',
 ];
 
+const parseSlotMinutes = (slot) => {
+  if (!slot) return -1;
+  const match = String(slot).trim().match(/^(\d{1,2}):(\d{2})\s?(AM|PM)$/i);
+  if (!match) return -1;
+  let hours = parseInt(match[1], 10);
+  const mins = parseInt(match[2], 10);
+  const period = match[3].toUpperCase();
+  if (period === 'PM' && hours < 12) hours += 12;
+  if (period === 'AM' && hours === 12) hours = 0;
+  return hours * 60 + mins;
+};
+
 const ApprovalStatuses = [
   { key: 'draft', label: 'Draft', color: '#757575' },
-  { key: 'pending_approval', label: 'Booking Request', color: '#ff9800' },
+  { key: 'pending_approval', label: 'Booking Request', color: '#4F46E5' },
   { key: 'admin_approved', label: 'Admin Approval', color: '#2196f3' },
   { key: 'confirmed', label: 'Booking Confirmation', color: '#4caf50' },
   { key: 'rejected', label: 'Rejected', color: '#f44336' },
@@ -132,9 +144,15 @@ export default function BookingCalendarTab() {
   };
   
   // Recurring fields
-  const [recurrenceType, setRecurrenceType] = useState('weekly');
+  const [recurrenceType, setRecurrenceType] = useState('daily');
   const [recurrenceDays, setRecurrenceDays] = useState([]);
   const [recurrenceEndDate, setRecurrenceEndDate] = useState('');
+  const [customSlots, setCustomSlots] = useState([]);
+  const [customDraft, setCustomDraft] = useState({
+    date: new Date().toISOString().split('T')[0],
+    startTime: '10:00 AM',
+    endTime: '11:00 AM',
+  });
   
   // Selected room
   const [selectedRoom, setSelectedRoom] = useState(null);
@@ -281,6 +299,28 @@ export default function BookingCalendarTab() {
     return false;
   };
 
+  const handleChangeRoom = async () => {
+    setSelectedRoom(null);
+    setSelectedRoomData(null);
+    setBookingStage('select');
+    if (startTime && endTime && numberOfPeople) {
+      try {
+        setLoading(true);
+        const response = await bookingApi.getRooms({
+          date: formatLocalDateString(selectedDate),
+          startTime,
+          endTime,
+          capacity: numberOfPeople,
+        });
+        setAvailableRooms(response.data?.data || []);
+      } catch (err) {
+        console.error('Error refreshing rooms:', err);
+      } finally {
+        setLoading(false);
+      }
+    }
+  };
+
   const fetchAvailableRooms = async () => {
     if (selectedDate.getDay() === 0) {
       setSnackbar({ open: true, message: 'Meeting rooms are closed on Sundays.', severity: 'info' });
@@ -302,7 +342,6 @@ export default function BookingCalendarTab() {
         startTime,
         endTime,
         capacity: numberOfPeople,
-        building: building || undefined,
       });
       const matchingRooms = response.data?.data || [];
       setAvailableRooms(matchingRooms);
@@ -440,12 +479,13 @@ export default function BookingCalendarTab() {
         meeting_type: meetingType,
         recurrence_type: meetingType === 'recurring' ? recurrenceType : null,
         recurrence_end_date: meetingType === 'recurring' ? recurrenceEndDate : null,
+        custom_slots: meetingType === 'recurring' && recurrenceType === 'custom' ? customSlots : null,
       };
 
-      await bookingApi.createBooking(bookingData);
+      const resp = await bookingApi.createBooking(bookingData);
       setSnackbar({
         open: true,
-        message: 'Booking request submitted! Sent to Admin & alerted your Manager for approval.',
+        message: resp.data?.message || 'Booking request submitted! Sent to Admin & alerted your Manager for approval.',
         severity: 'success',
       });
       setApprovalStatus('pending_manager');
@@ -553,7 +593,7 @@ export default function BookingCalendarTab() {
   });
 
   return (
-    <Box sx={{ py: 1 }}>
+    <Box sx={{ pt: 0, pb: 1.5 }}>
       <Grid container spacing={2}>
         {/* LEFT: Calendar */}
         <Grid item xs={12} md={4}>
@@ -675,38 +715,79 @@ export default function BookingCalendarTab() {
                 <Divider sx={{ my: 1.5 }} />
 
                 {/* Time Selection Dropdowns */}
-                <Grid container spacing={1.2} sx={{ mb: 1.5 }}>
-                  <Grid item xs={12} sm={6}>
-                    <FormControl fullWidth size="small">
-                      <InputLabel>Start Time</InputLabel>
-                      <Select
-                        value={startTime}
-                        onChange={(e) => setStartTime(e.target.value)}
-                        label="Start Time"
-                        sx={{ borderRadius: 1.5, bgcolor: '#FAFAFA' }}
-                      >
-                        {TimeSlots.map((time) => (
-                          <MenuItem key={time} value={time}>{time}</MenuItem>
-                        ))}
-                      </Select>
-                    </FormControl>
-                  </Grid>
-                  <Grid item xs={12} sm={6}>
-                    <FormControl fullWidth size="small">
-                      <InputLabel>End Time</InputLabel>
-                      <Select
-                        value={endTime}
-                        onChange={(e) => setEndTime(e.target.value)}
-                        label="End Time"
-                        sx={{ borderRadius: 1.5, bgcolor: '#FAFAFA' }}
-                      >
-                        {TimeSlots.map((time) => (
-                          <MenuItem key={time} value={time}>{time}</MenuItem>
-                        ))}
-                      </Select>
-                    </FormControl>
-                  </Grid>
-                </Grid>
+                {(() => {
+                  const now = new Date();
+                  const isToday =
+                    selectedDate &&
+                    selectedDate.getFullYear() === now.getFullYear() &&
+                    selectedDate.getMonth() === now.getMonth() &&
+                    selectedDate.getDate() === now.getDate();
+                  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+
+                  const availableStartSlots = isToday
+                    ? TimeSlots.filter((t) => parseSlotMinutes(t) > nowMinutes)
+                    : TimeSlots;
+
+                  const startMinutes = parseSlotMinutes(startTime);
+                  const availableEndSlots = TimeSlots.filter((t) => {
+                    const m = parseSlotMinutes(t);
+                    if (isToday && m <= nowMinutes) return false;
+                    if (startMinutes >= 0 && m <= startMinutes) return false;
+                    return true;
+                  });
+
+                  const safeStart = availableStartSlots.includes(startTime) ? startTime : '';
+                  const safeEnd = availableEndSlots.includes(endTime) ? endTime : '';
+
+                  return (
+                    <Grid container spacing={1.2} sx={{ mb: 1.5 }}>
+                      <Grid item xs={12} sm={6}>
+                        <FormControl fullWidth size="small">
+                          <InputLabel>Start Time</InputLabel>
+                          <Select
+                            value={safeStart}
+                            onChange={(e) => {
+                              const nextStart = e.target.value;
+                              setStartTime(nextStart);
+                              if (endTime && parseSlotMinutes(endTime) <= parseSlotMinutes(nextStart)) {
+                                setEndTime('');
+                              }
+                            }}
+                            label="Start Time"
+                            sx={{ borderRadius: 1.5, bgcolor: '#FAFAFA' }}
+                          >
+                            {availableStartSlots.length === 0 ? (
+                              <MenuItem disabled value="">No slots remaining today</MenuItem>
+                            ) : (
+                              availableStartSlots.map((time) => (
+                                <MenuItem key={time} value={time}>{time}</MenuItem>
+                              ))
+                            )}
+                          </Select>
+                        </FormControl>
+                      </Grid>
+                      <Grid item xs={12} sm={6}>
+                        <FormControl fullWidth size="small">
+                          <InputLabel>End Time</InputLabel>
+                          <Select
+                            value={safeEnd}
+                            onChange={(e) => setEndTime(e.target.value)}
+                            label="End Time"
+                            sx={{ borderRadius: 1.5, bgcolor: '#FAFAFA' }}
+                          >
+                            {availableEndSlots.length === 0 ? (
+                              <MenuItem disabled value="">No valid end slots</MenuItem>
+                            ) : (
+                              availableEndSlots.map((time) => (
+                                <MenuItem key={time} value={time}>{time}</MenuItem>
+                              ))
+                            )}
+                          </Select>
+                        </FormControl>
+                      </Grid>
+                    </Grid>
+                  );
+                })()}
 
                 {/* Number of Participants & Department */}
                 <Grid container spacing={1.2} sx={{ mb: 1.5 }}>
@@ -852,42 +933,149 @@ export default function BookingCalendarTab() {
                 </Box>
 
                 {/* Recurring Options */}
-                {meetingType === 'recurring' && (
-                  <Box sx={{ mb: 2, p: 1.5, backgroundColor: '#F8FAFC', border: '1px solid #E2E8F0', borderRadius: 1.5 }}>
-                    <Typography variant="body2" sx={{ fontWeight: 700, mb: 1.2, fontSize: '0.85rem', color: '#1E293B' }}>
-                      Recurrence Settings
-                    </Typography>
-                    <Grid container spacing={1.2}>
-                      <Grid item xs={12} sm={6}>
-                        <FormControl fullWidth size="small">
-                          <InputLabel>Recurrence Type</InputLabel>
-                          <Select
-                            value={recurrenceType}
-                            onChange={(e) => setRecurrenceType(e.target.value)}
-                            label="Recurrence Type"
-                            sx={{ borderRadius: 1.5, bgcolor: '#FFF' }}
-                          >
-                            <MenuItem value="daily">Daily</MenuItem>
-                            <MenuItem value="weekly">Weekly</MenuItem>
-                            <MenuItem value="monthly">Monthly</MenuItem>
-                          </Select>
-                        </FormControl>
+                {meetingType === 'recurring' && (() => {
+                  const startStr = `${selectedDate.getFullYear()}-${String(selectedDate.getMonth() + 1).padStart(2, '0')}-${String(selectedDate.getDate()).padStart(2, '0')}`;
+                  let previewCount = 0;
+                  if (recurrenceEndDate && recurrenceEndDate >= startStr) {
+                    const cur = new Date(`${startStr}T00:00:00`);
+                    const end = new Date(`${recurrenceEndDate}T00:00:00`);
+                    while (cur <= end && previewCount < 60) {
+                      const day = cur.getDay();
+                      if (recurrenceType !== 'weekdays' || (day !== 0 && day !== 6)) {
+                        previewCount++;
+                      }
+                      if (recurrenceType === 'alternate_days') cur.setDate(cur.getDate() + 2);
+                      else if (recurrenceType === 'weekly') cur.setDate(cur.getDate() + 7);
+                      else if (recurrenceType === 'monthly') cur.setMonth(cur.getMonth() + 1);
+                      else cur.setDate(cur.getDate() + 1);
+                    }
+                  }
+                  return (
+                    <Box sx={{ mb: 2, p: 1.5, bgcolor: 'action.hover', border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
+                      <Typography variant="body2" sx={{ fontWeight: 700, mb: 1.2, fontSize: '0.85rem', color: 'text.primary' }}>
+                        Recurrence Settings
+                      </Typography>
+                      <Grid container spacing={1.2}>
+                        <Grid item xs={12} sm={6}>
+                          <FormControl fullWidth size="small">
+                            <InputLabel>Recurrence Type</InputLabel>
+                            <Select
+                              value={recurrenceType}
+                              onChange={(e) => setRecurrenceType(e.target.value)}
+                              label="Recurrence Type"
+                              sx={{ borderRadius: 1.5, bgcolor: 'background.paper' }}
+                            >
+                              <MenuItem value="daily">Daily (Every Day)</MenuItem>
+                              <MenuItem value="alternate_days">Alternate Days (Every 2 Days)</MenuItem>
+                              <MenuItem value="weekdays">Weekdays (Mon – Fri)</MenuItem>
+                              <MenuItem value="weekly">Weekly</MenuItem>
+                              <MenuItem value="monthly">Monthly</MenuItem>
+                              <MenuItem value="custom">Custom Dates &amp; Times</MenuItem>
+                            </Select>
+                          </FormControl>
+                        </Grid>
+                        {recurrenceType !== 'custom' && (
+                          <Grid item xs={12} sm={6}>
+                            <TextField
+                              label="Recurrence End Date"
+                              type="date"
+                              value={recurrenceEndDate}
+                              onChange={(e) => setRecurrenceEndDate(e.target.value)}
+                              fullWidth
+                              size="small"
+                              inputProps={{ min: startStr }}
+                              InputLabelProps={{ shrink: true }}
+                              sx={{ '& .MuiOutlinedInput-root': { borderRadius: 1.5, bgcolor: 'background.paper' } }}
+                            />
+                          </Grid>
+                        )}
                       </Grid>
-                      <Grid item xs={12} sm={6}>
-                        <TextField
-                          label="Recurrence End Date"
-                          type="date"
-                          value={recurrenceEndDate}
-                          onChange={(e) => setRecurrenceEndDate(e.target.value)}
-                          fullWidth
-                          size="small"
-                          InputLabelProps={{ shrink: true }}
-                          sx={{ '& .MuiOutlinedInput-root': { borderRadius: 1.5, bgcolor: '#FFF' } }}
-                        />
-                      </Grid>
-                    </Grid>
-                  </Box>
-                )}
+                      {recurrenceType === 'custom' && (
+                        <Box sx={{ mt: 1.5 }}>
+                          <Grid container spacing={1} alignItems="center">
+                            <Grid item xs={12} sm={4}>
+                              <TextField
+                                label="Custom Date"
+                                type="date"
+                                size="small"
+                                fullWidth
+                                value={customDraft.date}
+                                inputProps={{ min: startStr }}
+                                onChange={(e) => setCustomDraft((p) => ({ ...p, date: e.target.value }))}
+                                InputLabelProps={{ shrink: true }}
+                                sx={{ '& .MuiOutlinedInput-root': { borderRadius: 1.5, bgcolor: 'background.paper' } }}
+                              />
+                            </Grid>
+                            <Grid item xs={6} sm={3}>
+                              <FormControl fullWidth size="small">
+                                <InputLabel>From</InputLabel>
+                                <Select
+                                  value={customDraft.startTime}
+                                  label="From"
+                                  onChange={(e) => setCustomDraft((p) => ({ ...p, startTime: e.target.value }))}
+                                  sx={{ borderRadius: 1.5, bgcolor: 'background.paper' }}
+                                >
+                                  {TimeSlots.map((t) => (
+                                    <MenuItem key={t} value={t}>{t}</MenuItem>
+                                  ))}
+                                </Select>
+                              </FormControl>
+                            </Grid>
+                            <Grid item xs={6} sm={3}>
+                              <FormControl fullWidth size="small">
+                                <InputLabel>To</InputLabel>
+                                <Select
+                                  value={customDraft.endTime}
+                                  label="To"
+                                  onChange={(e) => setCustomDraft((p) => ({ ...p, endTime: e.target.value }))}
+                                  sx={{ borderRadius: 1.5, bgcolor: 'background.paper' }}
+                                >
+                                  {TimeSlots.filter((t) => parseSlotMinutes(t) > parseSlotMinutes(customDraft.startTime)).map((t) => (
+                                    <MenuItem key={t} value={t}>{t}</MenuItem>
+                                  ))}
+                                </Select>
+                              </FormControl>
+                            </Grid>
+                            <Grid item xs={12} sm={2}>
+                              <Button
+                                variant="outlined"
+                                size="small"
+                                fullWidth
+                                onClick={() => {
+                                  if (!customDraft.date || !customDraft.startTime || !customDraft.endTime) return;
+                                  if (parseSlotMinutes(customDraft.endTime) <= parseSlotMinutes(customDraft.startTime)) return;
+                                  setCustomSlots((prev) => [...prev, { ...customDraft }]);
+                                }}
+                                sx={{ height: 40, textTransform: 'none', fontWeight: 700, borderRadius: 1.5 }}
+                              >
+                                + Add
+                              </Button>
+                            </Grid>
+                          </Grid>
+                          {customSlots.length > 0 && (
+                            <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap', mt: 1.25 }}>
+                              {customSlots.map((s, idx) => (
+                                <Chip
+                                  key={`${s.date}-${s.startTime}-${idx}`}
+                                  size="small"
+                                  color="primary"
+                                  variant="outlined"
+                                  label={`${s.date} (${s.startTime} - ${s.endTime})`}
+                                  onDelete={() => setCustomSlots((prev) => prev.filter((_, i) => i !== idx))}
+                                />
+                              ))}
+                            </Box>
+                          )}
+                        </Box>
+                      )}
+                      {recurrenceType !== 'custom' && previewCount > 0 && (
+                        <Typography variant="caption" sx={{ display: 'block', mt: 1, color: 'primary.main', fontWeight: 600 }}>
+                          Will book {previewCount} occurrence{previewCount > 1 ? 's' : ''} ({startStr} to {recurrenceEndDate})
+                        </Typography>
+                      )}
+                    </Box>
+                  );
+                })()}
 
                 {/* Search Button */}
                 <Button
@@ -1074,9 +1262,20 @@ export default function BookingCalendarTab() {
                         <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 700, fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: 0.5, display: 'block', mb: 0.3 }}>
                           Room
                         </Typography>
-                        <Typography variant="body2" sx={{ fontWeight: 700, fontSize: '0.9rem', color: 'text.primary' }}>
-                          {selectedRoomData.name}
-                        </Typography>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                          <Typography variant="body2" sx={{ fontWeight: 700, fontSize: '0.9rem', color: 'text.primary' }}>
+                            {selectedRoomData.name}
+                          </Typography>
+                          <Button
+                            size="small"
+                            variant="text"
+                            onClick={handleChangeRoom}
+                            disabled={loading}
+                            sx={{ textTransform: 'none', fontWeight: 600, fontSize: '0.78rem', minWidth: 'auto', px: 0.8, py: 0.1 }}
+                          >
+                            Change Room
+                          </Button>
+                        </Box>
                       </Grid>
                       <Grid item xs={12} sm={6}>
                         <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 700, fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: 0.5, display: 'block', mb: 0.3 }}>
@@ -1107,7 +1306,7 @@ export default function BookingCalendarTab() {
                     </Typography>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8, flexWrap: 'wrap' }}>
                       {[
-                        { label: 'Booking Request', color: '#ff9800' },
+                        { label: 'Booking Request', color: '#4F46E5' },
                         { label: 'Admin Approval', color: '#2196f3' },
                         { label: 'Booking Confirmation', color: '#4caf50' },
                       ].map((step, idx) => (
@@ -1130,15 +1329,25 @@ export default function BookingCalendarTab() {
                 </Card>
 
                 {/* Action Buttons */}
-                <Box sx={{ display: 'flex', gap: 1.5, justifyContent: 'space-between' }}>
-                  <Button
-                    variant="outlined"
-                    onClick={() => resetForm()}
-                    disabled={loading}
-                    size="small"
-                  >
-                    Cancel
-                  </Button>
+                <Box sx={{ display: 'flex', gap: 1.5, justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                  <Box sx={{ display: 'flex', gap: 1 }}>
+                    <Button
+                      variant="outlined"
+                      onClick={() => resetForm()}
+                      disabled={loading}
+                      size="small"
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      variant="outlined"
+                      onClick={handleChangeRoom}
+                      disabled={loading}
+                      size="small"
+                    >
+                      Change Room
+                    </Button>
+                  </Box>
                   <Box sx={{ display: 'flex', gap: 1.5 }}>
                     <Button
                       variant="outlined"

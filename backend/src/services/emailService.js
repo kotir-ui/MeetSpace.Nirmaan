@@ -19,7 +19,7 @@ const DEFAULT_FROM = process.env.SMTP_FROM || process.env.EMAIL_FROM || 'Meetspa
 /**
  * Generic send mail helper with error resilience
  */
-export const sendMail = async ({ to, subject, html, text }) => {
+export const sendMail = async ({ to, subject, html, text, replyTo }) => {
   try {
     if (!to || (Array.isArray(to) && to.length === 0)) {
       return { success: false, message: 'No recipient email provided' };
@@ -32,6 +32,7 @@ export const sendMail = async ({ to, subject, html, text }) => {
       console.log('---------------------------------------------------------');
       console.log(`[EMAIL DISPATCHED (DEV MODE)]`);
       console.log(`To: ${recipients}`);
+      if (replyTo) console.log(`Reply-To: ${replyTo}`);
       console.log(`Subject: ${subject}`);
       console.log(`Text: ${text || 'HTML Template'}`);
       console.log('---------------------------------------------------------');
@@ -41,6 +42,7 @@ export const sendMail = async ({ to, subject, html, text }) => {
     const info = await transporter.sendMail({
       from: DEFAULT_FROM,
       to: recipients,
+      ...(replyTo ? { replyTo } : {}),
       subject,
       text: text || '',
       html,
@@ -59,12 +61,13 @@ export const sendMail = async ({ to, subject, html, text }) => {
  */
 export const sendBookingRequestMail = async ({
   managerEmail,
-  managerName = 'Manager',
+  managerName = 'Department Head',
   adminEmails = [],
   requesterName,
   requesterEmail,
   requesterDept = 'General',
   roomName,
+  roomCode,
   bookingNumber,
   title,
   purpose,
@@ -72,20 +75,23 @@ export const sendBookingRequestMail = async ({
   startTime,
   endTime,
 }) => {
-  const subject = `📋 Action Required: Room Booking Request #${bookingNumber} - ${roomName}`;
+  const clientUrl = (process.env.CLIENT_URL || 'http://localhost:8300').replace(/\/$/, '');
+  const reviewUrl = `${clientUrl}/meeting-room/admin?tab=approvals`;
+  const roomLabel = roomCode ? `${roomName} (${roomCode})` : roomName;
+  const subject = `📋 Action Required: Room Booking Request #${bookingNumber} - ${roomLabel}`;
 
   const html = `
     <div style="font-family: Arial, Helvetica, sans-serif; background-color: #f4f6f9; padding: 25px; color: #333;">
       <div style="max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 8px; overflow: hidden; box-shadow: 0 4px 10px rgba(0,0,0,0.08);">
         <div style="background: #0f172a; padding: 20px; text-align: center; color: #ffffff;">
           <h2 style="margin: 0; font-size: 20px; letter-spacing: 0.5px;">MeetSpace | Meeting Room Request</h2>
-          <p style="margin: 5px 0 0 0; font-size: 13px; color: #94a3b8;">Pending Manager & Admin Approval</p>
+          <p style="margin: 5px 0 0 0; font-size: 13px; color: #94a3b8;">Pending Department Head & Admin Approval</p>
         </div>
 
         <div style="padding: 24px;">
-          <p style="font-size: 15px; margin-top: 0;">Hello,</p>
+          <p style="font-size: 15px; margin-top: 0;">Hello ${managerName},</p>
           <p style="font-size: 14px; line-height: 1.5; color: #475569;">
-            A new meeting room booking request has been submitted by <strong>${requesterName}</strong> (${requesterDept}) and requires your review.
+            Your team member <strong>${requesterName}</strong> (${requesterDept}) has requested <strong>${roomLabel}</strong> on <strong>${meetingDate}</strong> from <strong>${startTime}</strong> to <strong>${endTime}</strong>.
           </p>
 
           <table style="width: 100%; border-collapse: collapse; margin: 20px 0; background: #f8fafc; border-radius: 6px; overflow: hidden;">
@@ -99,7 +105,7 @@ export const sendBookingRequestMail = async ({
             </tr>
             <tr>
               <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-weight: bold; color: #64748b;">Room</td>
-              <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 13px; color: #0284c7; font-weight: bold;">${roomName}</td>
+              <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 13px; color: #0284c7; font-weight: bold;">${roomLabel}</td>
             </tr>
             <tr>
               <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-weight: bold; color: #64748b;">Date & Time</td>
@@ -117,9 +123,9 @@ export const sendBookingRequestMail = async ({
           </table>
 
           <div style="text-align: center; margin: 25px 0 10px;">
-            <span style="display: inline-block; background: #0284c7; color: #ffffff; padding: 10px 22px; text-decoration: none; border-radius: 5px; font-weight: 600; font-size: 14px;">
-              Please log in to MeetSpace to Review & Approve
-            </span>
+            <a href="${reviewUrl}" style="display: inline-block; background: #0284c7; color: #ffffff; padding: 10px 22px; text-decoration: none; border-radius: 5px; font-weight: 600; font-size: 14px;">
+              Review &amp; Approve Request
+            </a>
           </div>
         </div>
 
@@ -140,11 +146,127 @@ export const sendBookingRequestMail = async ({
   if (recipients.size > 0) {
     return await sendMail({
       to: Array.from(recipients),
+      replyTo: requesterEmail,
       subject,
       html,
-      text: `New Booking Request #${bookingNumber} for ${roomName} on ${meetingDate} (${startTime} - ${endTime}) requested by ${requesterName}.`,
+      text: `Your team member ${requesterName} has requested ${roomLabel} on ${meetingDate} from ${startTime} to ${endTime}. Booking #${bookingNumber}. Review at ${reviewUrl}`,
     });
   }
+};
+
+/**
+ * 1b. Confirmation email to Employee (requester) when booking request is submitted
+ */
+export const sendBookingSubmittedConfirmationMail = async ({
+  userEmail,
+  userName = 'User',
+  bookingId,
+  bookingNumber,
+  roomName,
+  roomCode,
+  title,
+  meetingDate,
+  startTime,
+  endTime,
+}) => {
+  if (!userEmail) return;
+  const roomLabel = roomCode ? `${roomName} (${roomCode})` : roomName;
+  const subject = `✅ Booking Request Received: #${bookingNumber} - ${roomLabel}`;
+
+  const html = `
+    <div style="font-family: Arial, Helvetica, sans-serif; background-color: #f4f6f9; padding: 25px; color: #333;">
+      <div style="max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 8px; overflow: hidden; box-shadow: 0 4px 10px rgba(0,0,0,0.08);">
+        <div style="background: #1e3a8a; padding: 20px; text-align: center; color: #ffffff;">
+          <h2 style="margin: 0; font-size: 20px;">Booking Request Received</h2>
+          <p style="margin: 5px 0 0 0; font-size: 13px; color: #bfdbfe;">Pending Department Head &amp; Admin Approval</p>
+        </div>
+        <div style="padding: 24px;">
+          <p style="font-size: 15px; margin-top: 0;">Hello <strong>${userName}</strong>,</p>
+          <p style="font-size: 14px; line-height: 1.5; color: #475569;">
+            We have received your meeting room booking request. It has been routed to your Department Head and Admin for review.
+          </p>
+          <table style="width: 100%; border-collapse: collapse; margin: 20px 0; background: #f8fafc; border-radius: 6px; overflow: hidden;">
+            <tr>
+              <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-weight: bold; color: #64748b; width: 35%;">Booking ID</td>
+              <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 13px; color: #0f172a; font-weight: 600;">#${bookingId} (${bookingNumber})</td>
+            </tr>
+            <tr>
+              <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-weight: bold; color: #64748b;">Meeting Title</td>
+              <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 13px; color: #0f172a;">${title || 'Meeting'}</td>
+            </tr>
+            <tr>
+              <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-weight: bold; color: #64748b;">Room</td>
+              <td style="padding: 10px 14px; border-bottom: 1px solid #e2e8f0; font-size: 13px; color: #0284c7; font-weight: bold;">${roomLabel}</td>
+            </tr>
+            <tr>
+              <td style="padding: 10px 14px; font-size: 13px; font-weight: bold; color: #64748b;">Date &amp; Time</td>
+              <td style="padding: 10px 14px; font-size: 13px; color: #0f172a; font-weight: 600;">${meetingDate} (${startTime} - ${endTime})</td>
+            </tr>
+          </table>
+        </div>
+        <div style="background: #f1f5f9; padding: 14px; text-align: center; font-size: 12px; color: #64748b; border-top: 1px solid #e2e8f0;">
+          MeetSpace Nirmaan - Automated Notification System
+        </div>
+      </div>
+    </div>
+  `;
+
+  return await sendMail({
+    to: userEmail,
+    subject,
+    html,
+    text: `Booking request #${bookingId} (${bookingNumber}) for ${roomLabel} on ${meetingDate} (${startTime} - ${endTime}) has been received and sent for approval.`,
+  });
+};
+
+/**
+ * 2b. Email to Manager when Portal Admin / Admin / Super Admin allocates / confirms a room
+ */
+export const sendDepartmentHeadAllocationMail = async ({
+  deptHeadEmail,
+  deptHeadName = 'Manager',
+  employeeName,
+  roomName,
+  approverLabel = 'Admin',
+  startTime,
+  endTime,
+  meetingDate,
+  bookingNumber,
+  title,
+}) => {
+  if (!deptHeadEmail) return;
+  const subject = `✅ Room Allocated: ${employeeName} - ${roomName} (${meetingDate})`;
+  const messageText = `Your team member ${employeeName} has been allocated ${roomName} by ${approverLabel} from ${startTime} to ${endTime} on ${meetingDate}.`;
+
+  const html = `
+    <div style="font-family: Arial, Helvetica, sans-serif; background-color: #f4f6f9; padding: 25px; color: #333;">
+      <div style="max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 8px; overflow: hidden; box-shadow: 0 4px 10px rgba(0,0,0,0.08);">
+        <div style="background: #059669; padding: 20px; text-align: center; color: #ffffff;">
+          <h2 style="margin: 0; font-size: 20px;">Team Room Allocation Confirmed</h2>
+          <p style="margin: 5px 0 0 0; font-size: 13px; color: #d1fae5;">Booking #${bookingNumber}</p>
+        </div>
+        <div style="padding: 24px;">
+          <p style="font-size: 15px; margin-top: 0;">Hello <strong>${deptHeadName}</strong>,</p>
+          <p style="font-size: 14px; line-height: 1.6; color: #334155;">
+            Your team member <strong>${employeeName}</strong> has been allocated <strong>${roomName}</strong> by <strong>${approverLabel}</strong> from <strong>${startTime}</strong> to <strong>${endTime}</strong> on <strong>${meetingDate}</strong>.
+          </p>
+          <p style="font-size: 13px; color: #64748b; margin-bottom: 0;">
+            Meeting Title: <strong>${title || 'Meeting'}</strong>
+          </p>
+        </div>
+        <div style="background: #f1f5f9; padding: 14px; text-align: center; font-size: 12px; color: #64748b; border-top: 1px solid #e2e8f0;">
+          MeetSpace Nirmaan - Automated Notification System
+        </div>
+      </div>
+    </div>
+  `;
+
+  return await sendMail({
+    to: deptHeadEmail,
+    subject,
+    html,
+    text: messageText,
+  });
 };
 
 /**
@@ -156,6 +278,7 @@ export const sendBookingApprovedMail = async ({
   managerEmail,
   managerName = 'Manager',
   approverName = 'Administrator',
+  replyTo,
   roomName,
   bookingNumber,
   title,
@@ -217,10 +340,24 @@ export const sendBookingApprovedMail = async ({
   const recipients = new Set();
   if (userEmail) recipients.add(userEmail);
   if (managerEmail) recipients.add(managerEmail);
+  if (Array.isArray(adminEmails)) {
+    adminEmails.forEach((email) => email && recipients.add(email));
+  }
 
   if (recipients.size > 0) {
     return await sendMail({
       to: Array.from(recipients),
+      replyTo,
+      subject,
+      html,
+      text: `Booking #${bookingNumber} for "${roomName}" on ${meetingDate} (${startTime} - ${endTime}) has been cancelled by ${cancellerName}. Reason: ${reason}`,
+    });
+  }
+
+  if (recipients.size > 0) {
+    return await sendMail({
+      to: Array.from(recipients),
+      replyTo,
       subject,
       html,
       text: `Booking #${bookingNumber} for "${roomName}" on ${meetingDate} (${startTime} - ${endTime}) has been APPROVED by ${approverName}.`,
@@ -236,6 +373,7 @@ export const sendBookingRejectedMail = async ({
   userName = 'User',
   managerEmail,
   rejecterName = 'Administrator',
+  replyTo,
   roomName,
   bookingNumber,
   title,
@@ -281,10 +419,24 @@ export const sendBookingRejectedMail = async ({
   const recipients = new Set();
   if (userEmail) recipients.add(userEmail);
   if (managerEmail) recipients.add(managerEmail);
+  if (Array.isArray(adminEmails)) {
+    adminEmails.forEach((email) => email && recipients.add(email));
+  }
 
   if (recipients.size > 0) {
     return await sendMail({
       to: Array.from(recipients),
+      replyTo,
+      subject,
+      html,
+      text: `Booking #${bookingNumber} for "${roomName}" on ${meetingDate} (${startTime} - ${endTime}) has been cancelled by ${cancellerName}. Reason: ${reason}`,
+    });
+  }
+
+  if (recipients.size > 0) {
+    return await sendMail({
+      to: Array.from(recipients),
+      replyTo,
       subject,
       html,
       text: `Booking request #${bookingNumber} for "${roomName}" on ${meetingDate} was rejected. Reason: ${reason}`,
@@ -299,7 +451,9 @@ export const sendBookingCancelledMail = async ({
   userEmail,
   userName = 'User',
   managerEmail,
+  adminEmails = [],
   cancellerName = 'User',
+  replyTo,
   roomName,
   bookingNumber,
   title,
@@ -350,13 +504,17 @@ export const sendBookingCancelledMail = async ({
   const recipients = new Set();
   if (userEmail) recipients.add(userEmail);
   if (managerEmail) recipients.add(managerEmail);
+  if (Array.isArray(adminEmails)) {
+    adminEmails.forEach((email) => email && recipients.add(email));
+  }
 
   if (recipients.size > 0) {
     return await sendMail({
       to: Array.from(recipients),
+      replyTo,
       subject,
       html,
-      text: `Booking #${bookingNumber} for ${roomName} on ${meetingDate} was cancelled.`,
+      text: `Booking #${bookingNumber} for "${roomName}" on ${meetingDate} (${startTime} - ${endTime}) has been cancelled by ${cancellerName}. Reason: ${reason}`,
     });
   }
 };

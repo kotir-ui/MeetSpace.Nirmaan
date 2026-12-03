@@ -133,6 +133,17 @@ export default function AdminRoomsManagement() {
 
   const roomTypes = ['Standard', 'Conference', 'Board', 'Training', 'Huddle', 'Executive'];
 
+  const mapRoomTypeToLabel = (type) => {
+    if (!type) return 'Standard';
+    const t = String(type).toLowerCase().replace(/[\s_-]+/g, '');
+    if (t.includes('conf')) return 'Conference';
+    if (t.includes('board')) return 'Board';
+    if (t.includes('train')) return 'Training';
+    if (t.includes('hud') || t.includes('disc')) return 'Huddle';
+    if (t.includes('exec') || t.includes('interv')) return 'Executive';
+    return 'Standard';
+  };
+
   useEffect(() => {
     fetchRooms();
     fetchUsers();
@@ -174,9 +185,9 @@ export default function AdminRoomsManagement() {
         name: room.name || '',
         room_number: room.room_number || '',
         building: room.building || room.location || '',
-        floor: room.floor || '',
-        capacity: room.capacity || '',
-        room_type: room.room_type || 'Standard',
+        floor: room.floor !== undefined && room.floor !== null ? String(room.floor) : '1',
+        capacity: room.capacity ? String(room.capacity) : '',
+        room_type: mapRoomTypeToLabel(room.room_type),
         description: room.description || '',
         room_manager_id: room.room_manager_id || '',
       });
@@ -218,19 +229,21 @@ export default function AdminRoomsManagement() {
         return;
       }
 
+      const roomNum = (form.room_number?.trim() || form.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 10)).toUpperCase();
       const payload = {
         name: form.name.trim(),
-        room_number: form.room_number || form.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 10).toUpperCase(),
-        location: form.building || 'Main Building',
-        building: form.building || 'Main Building',
-        floor: parseInt(form.floor) || 1,
-        capacity: parseInt(form.capacity),
+        room_number: roomNum,
+        roomNumber: roomNum,
+        location: form.building?.trim() || 'Main Building',
+        building: form.building?.trim() || 'Main Building',
+        floor: parseInt(form.floor, 10) || 1,
+        capacity: parseInt(form.capacity, 10),
         room_type: form.room_type || 'Standard',
         description: form.description || '',
       };
 
       if (form.room_manager_id) {
-        payload.room_manager_id = parseInt(form.room_manager_id);
+        payload.room_manager_id = parseInt(form.room_manager_id, 10);
       }
 
       if (editingId) {
@@ -277,7 +290,6 @@ export default function AdminRoomsManagement() {
               </Typography>
             </Box>
           }
-          subheader="Create and configure meeting rooms, capacity, floor, and equipment"
           action={
             <Button
               variant="contained"
@@ -331,7 +343,7 @@ export default function AdminRoomsManagement() {
                       <Chip label={`${room.capacity} seats`} size="small" color="primary" variant="outlined" sx={{ fontWeight: 600 }} />
                     </TableCell>
                     <TableCell>
-                      <Chip label={room.room_type || 'Standard'} size="small" sx={{ fontWeight: 500 }} />
+                      <Chip label={mapRoomTypeToLabel(room.room_type)} size="small" sx={{ fontWeight: 500 }} />
                     </TableCell>
                     <TableCell align="center">
                       <Tooltip title="Edit Room">

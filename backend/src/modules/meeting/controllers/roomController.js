@@ -25,14 +25,85 @@ export const getPublicRooms = async (req, res) => {
   }
 };
 
+const convertTo24Hour = (timeStr) => {
+  if (!timeStr) return null;
+  const match = String(timeStr).trim().match(/^(\d{1,2}):(\d{2})\s?(AM|PM)?$/i);
+  if (!match) return timeStr;
+  let [, hours, minutes, modifier] = match;
+  hours = parseInt(hours, 10);
+  if (modifier) {
+    if (modifier.toUpperCase() === 'PM' && hours < 12) hours += 12;
+    if (modifier.toUpperCase() === 'AM' && hours === 12) hours = 0;
+  }
+  return `${String(hours).padStart(2, '0')}:${minutes}:00`;
+};
+
+export const isRoomInMaintenanceWindow = (room, dateStr, startTime, endTime) => {
+  if (!room) return null;
+  if (room.status && room.status !== 'available') {
+    const reason = room.booking_availability?.maintenance_reason;
+    return reason
+      ? `Room is under maintenance: ${reason}`
+      : `Room is currently ${room.status.replace(/_/g, ' ')}`;
+  }
+  const windows = room.booking_availability?.maintenance_windows;
+  if (!Array.isArray(windows) || windows.length === 0 || !dateStr) return null;
+
+  const parsedStart = convertTo24Hour(startTime) || '00:00:00';
+  const parsedEnd = convertTo24Hour(endTime) || '23:59:59';
+
+  for (const w of windows) {
+    const startDate = w.start_date;
+    const endDate = w.end_date || w.start_date;
+    if (!startDate || dateStr < startDate || dateStr > endDate) continue;
+
+    const wStart = convertTo24Hour(w.start_time) || '00:00:00';
+    const wEnd = convertTo24Hour(w.end_time) || '23:59:59';
+    if (parsedStart < wEnd && parsedEnd > wStart) {
+      return w.reason || `Room bookings are paused for maintenance (${startDate} ${wStart.slice(0, 5)} - ${endDate} ${wEnd.slice(0, 5)})`;
+    }
+  }
+  return null;
+};
+
 // Get all meeting rooms
 export const getAllRooms = async (req, res) => {
   try {
-    const { status, capacity } = req.query;
+    const { status, capacity, date, startTime, endTime, building } = req.query;
 
     let where = {};
     if (status) where.status = status;
-    if (capacity) where.capacity = { [Op.gte]: capacity };
+    else if (date && startTime && endTime) where.status = 'available';
+    if (capacity) where.capacity = { [Op.gte]: parseInt(capacity, 10) || capacity };
+    if (building && String(building).trim()) {
+      const b = String(building).trim();
+      where[Op.or] = [
+        { building: { [Op.like]: `%${b}%` } },
+        { location: { [Op.like]: `%${b}%` } },
+      ];
+    }
+
+    // Exclude rooms already booked for the requested date & time slot
+    if (date && startTime && endTime) {
+      const parsedStart = convertTo24Hour(startTime);
+      const parsedEnd = convertTo24Hour(endTime);
+      if (parsedStart && parsedEnd) {
+        const conflictingBookings = await MeetingBooking.findAll({
+          attributes: ['meeting_room_id'],
+          where: {
+            meeting_date: date,
+            status: { [Op.notIn]: ['rejected', 'cancelled', 'completed'] },
+            start_time: { [Op.lt]: parsedEnd },
+            end_time: { [Op.gt]: parsedStart },
+          },
+          raw: true,
+        });
+        const bookedRoomIds = Array.from(new Set(conflictingBookings.map((b) => b.meeting_room_id).filter(Boolean)));
+        if (bookedRoomIds.length > 0) {
+          where.id = { [Op.notIn]: bookedRoomIds };
+        }
+      }
+    }
 
     let rooms = await MeetingRoom.findAll({
       where,
@@ -40,7 +111,13 @@ export const getAllRooms = async (req, res) => {
       order: [['floor', 'ASC'], ['room_number', 'ASC']],
     });
 
-    if (rooms.length === 0 && !status && !capacity) {
+    if (date && startTime && endTime) {
+      const parsedStart = convertTo24Hour(startTime);
+      const parsedEnd = convertTo24Hour(endTime);
+      rooms = rooms.filter((r) => !isRoomInMaintenanceWindow(r, date, parsedStart, parsedEnd));
+    }
+
+    if (rooms.length === 0 && !status && !capacity && !(date && startTime && endTime)) {
       const defaultRooms = [
         {
           name: 'Sarvepalli Radhakrishnan Hall',
@@ -197,14 +274,37 @@ export const getRoomDetails = async (req, res) => {
   }
 };
 
+const normalizeRoomType = (type) => {
+  if (!type) return 'meeting_room';
+  const t = String(type).toLowerCase().trim().replace(/[\s_-]+/g, '');
+  if (t.includes('conf')) return 'conference_room';
+  if (t.includes('board')) return 'board_room';
+  if (t.includes('train')) return 'training_room';
+  if (t.includes('interv')) return 'interview_room';
+  if (t.includes('hud') || t.includes('disc')) return 'discussion_room';
+  if (['conference_room', 'board_room', 'training_room', 'interview_room', 'meeting_room', 'discussion_room'].includes(type)) {
+    return type;
+  }
+  return 'meeting_room';
+};
+
 // Create meeting room
 export const createRoom = async (req, res) => {
   try {
-    const { name, roomNumber, location, capacity, floor, description, facilities } = req.body;
+    const name = req.body.name?.trim();
+    const roomNumber = (req.body.room_number || req.body.roomNumber || '').trim();
+    const building = (req.body.building || req.body.location || 'Main Building').trim();
+    const location = (req.body.location || req.body.building || `${building} Floor ${req.body.floor || 1}`).trim();
+    const capacity = req.body.capacity ? parseInt(req.body.capacity, 10) : null;
+    const floor = req.body.floor !== undefined && req.body.floor !== '' ? parseInt(req.body.floor, 10) : 1;
+    const description = req.body.description || '';
+    const roomType = normalizeRoomType(req.body.room_type || req.body.roomType);
+    const roomManagerId = req.body.room_manager_id || req.body.roomManagerId || null;
+    const facilities = req.body.facilities;
 
     // Validate required fields
-    if (!name || !roomNumber || !location || !capacity || floor === undefined) {
-      return res.status(400).json({ success: false, error: 'Missing required fields' });
+    if (!name || !roomNumber || !capacity || isNaN(capacity) || isNaN(floor)) {
+      return res.status(400).json({ success: false, error: 'Missing required fields: Name, Room Number, and Capacity are required' });
     }
 
     // Check if room number already exists
@@ -217,11 +317,14 @@ export const createRoom = async (req, res) => {
     const room = await MeetingRoom.create({
       name,
       room_number: roomNumber,
+      building,
       location,
       capacity,
       floor,
+      room_type: roomType,
+      room_manager_id: roomManagerId,
       description,
-      room_status: 'active',
+      status: 'available',
     });
 
     // Add facilities if provided
@@ -247,22 +350,48 @@ export const createRoom = async (req, res) => {
 export const updateRoom = async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, location, capacity, floor, description, roomStatus, facilities } = req.body;
-
     const room = await MeetingRoom.findByPk(id);
     if (!room) {
       return res.status(404).json({ success: false, error: 'Room not found' });
     }
 
+    const {
+      name,
+      roomNumber,
+      room_number,
+      building,
+      location,
+      capacity,
+      floor,
+      description,
+      room_type,
+      roomType,
+      status,
+      roomStatus,
+      room_manager_id,
+      roomManagerId,
+      facilities,
+    } = req.body;
+
+    const updateData = {};
+    if (name !== undefined) updateData.name = name.trim();
+    if (roomNumber || room_number) updateData.room_number = (roomNumber || room_number).trim();
+    if (building !== undefined) updateData.building = building.trim();
+    if (location !== undefined) updateData.location = location.trim();
+    if (capacity !== undefined) updateData.capacity = parseInt(capacity, 10);
+    if (floor !== undefined) updateData.floor = parseInt(floor, 10);
+    if (description !== undefined) updateData.description = description;
+    if (room_type || roomType) updateData.room_type = normalizeRoomType(room_type || roomType);
+    if (room_manager_id !== undefined || roomManagerId !== undefined) {
+      updateData.room_manager_id = room_manager_id || roomManagerId || null;
+    }
+    if (status !== undefined || roomStatus !== undefined) {
+      const s = status || roomStatus;
+      updateData.status = s === 'active' ? 'available' : s;
+    }
+
     // Update room details
-    await room.update({
-      name: name || room.name,
-      location: location || room.location,
-      capacity: capacity || room.capacity,
-      floor: floor !== undefined ? floor : room.floor,
-      description: description !== undefined ? description : room.description,
-      room_status: roomStatus || room.room_status,
-    });
+    await room.update(updateData);
 
     // Update facilities if provided
     if (facilities) {
@@ -375,6 +504,102 @@ export const getRoomStats = async (req, res) => {
   }
 };
 
+// Update room maintenance status and/or schedule a pause-booking time window
+export const updateRoomMaintenance = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status, maintenanceReason, maintenanceWindow } = req.body;
+
+    const room = await MeetingRoom.findByPk(id);
+    if (!room) {
+      return res.status(404).json({ success: false, error: 'Room not found' });
+    }
+
+    const updates = {};
+    const existingAvail = room.booking_availability && typeof room.booking_availability === 'object'
+      ? { ...room.booking_availability }
+      : {};
+
+    if (status && ['available', 'under_maintenance', 'inactive'].includes(status)) {
+      updates.status = status;
+      if (status === 'under_maintenance') {
+        existingAvail.maintenance_reason = maintenanceReason || 'General Maintenance';
+        existingAvail.maintenance_updated_by = req.user?.name || 'Admin';
+        existingAvail.maintenance_updated_at = new Date().toISOString();
+      } else if (status === 'available') {
+        delete existingAvail.maintenance_reason;
+        delete existingAvail.maintenance_updated_by;
+        delete existingAvail.maintenance_updated_at;
+      }
+      updates.booking_availability = existingAvail;
+    }
+
+    if (maintenanceWindow) {
+      const { start_date, end_date, start_time, end_time, reason } = maintenanceWindow;
+      if (!start_date) {
+        return res.status(400).json({ success: false, error: 'Start date is required for maintenance window' });
+      }
+      const existingWindows = Array.isArray(existingAvail.maintenance_windows)
+        ? [...existingAvail.maintenance_windows]
+        : [];
+
+      existingWindows.push({
+        id: `mw-${Date.now()}`,
+        start_date,
+        end_date: end_date || start_date,
+        start_time: start_time || '09:00',
+        end_time: end_time || '18:00',
+        reason: reason || 'Scheduled Maintenance / Booking Paused',
+        paused_by: req.user?.name || 'Admin',
+        created_at: new Date().toISOString(),
+      });
+
+      existingAvail.maintenance_windows = existingWindows;
+      updates.booking_availability = existingAvail;
+    }
+
+    await room.update(updates);
+    const updated = await MeetingRoom.findByPk(id, {
+      include: [{ model: RoomFacility, as: 'facilities', attributes: ['id', 'facility_type'] }],
+    });
+
+    res.json({ success: true, message: 'Room maintenance settings updated', data: updated });
+  } catch (error) {
+    console.error('Error updating room maintenance:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+};
+
+// Remove a scheduled maintenance / pause-booking window
+export const removeMaintenanceWindow = async (req, res) => {
+  try {
+    const { id, windowId } = req.params;
+    const room = await MeetingRoom.findByPk(id);
+    if (!room) {
+      return res.status(404).json({ success: false, error: 'Room not found' });
+    }
+
+    const existingAvail = room.booking_availability && typeof room.booking_availability === 'object'
+      ? { ...room.booking_availability }
+      : {};
+    const existingWindows = Array.isArray(existingAvail.maintenance_windows)
+      ? existingAvail.maintenance_windows
+      : [];
+
+    existingAvail.maintenance_windows = existingWindows.filter((w) => w.id !== windowId);
+    await room.update({ booking_availability: existingAvail });
+
+    const updated = await MeetingRoom.findByPk(id, {
+      include: [{ model: RoomFacility, as: 'facilities', attributes: ['id', 'facility_type'] }],
+    });
+
+    res.json({ success: true, message: 'Maintenance pause window removed', data: updated });
+  } catch (error) {
+    console.error('Error removing maintenance window:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+};
+
 export default {
   getAllRooms,
   getRoomDetails,
@@ -383,4 +608,6 @@ export default {
   deleteRoom,
   getRoomSchedule,
   getRoomStats,
+  updateRoomMaintenance,
+  removeMaintenanceWindow,
 };

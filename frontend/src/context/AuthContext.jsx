@@ -59,21 +59,28 @@ export const AuthProvider = ({ children }) => {
     return res.data;
   };
 
-  const value = useMemo(
-    () => ({
+  const value = useMemo(() => {
+    const permissions = user?.permissions || [];
+    const role = user?.role;
+    const isSuperAdmin = role === 'Super Admin';
+    const hasPermission = (permKey) => isSuperAdmin || permissions.includes(permKey);
+
+    return {
       user,
       loading,
       login,
       googleLogin,
       logout,
       updateProfile,
-      isSuperAdmin: user?.role === 'Super Admin',
-      isAdmin: user?.role === 'Super Admin' || user?.role === 'Admin',
-      isManager: user?.role === 'Manager',
-      canEdit: ['Super Admin', 'Admin', 'Manager'].includes(user?.role),
-    }),
-    [user, loading]
-  );
+      permissions,
+      hasPermission,
+      isSuperAdmin,
+      isAdmin: ['Super Admin', 'Admin', 'Portal Admin'].includes(role),
+      isPortalAdmin: role === 'Portal Admin',
+      isManager: role === 'Manager',
+      canEdit: ['Super Admin', 'Admin', 'Portal Admin', 'Manager'].includes(role),
+    };
+  }, [user, loading]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };

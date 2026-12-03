@@ -291,7 +291,7 @@ export default function RoomUtilizationReports() {
       series: [{ name: 'Meetings Count', data: hourCounts }],
       options: {
         chart: { type: 'area', height: 280, toolbar: { show: false }, fontFamily: 'Inter, sans-serif' },
-        colors: ['#FF9800'],
+        colors: ['#4F46E5'],
         fill: {
           type: 'gradient',
           gradient: { shadeIntensity: 1, opacityFrom: 0.5, opacityTo: 0.05, stops: [0, 90, 100] },
@@ -321,9 +321,19 @@ export default function RoomUtilizationReports() {
       options: {
         chart: { type: 'donut', height: 280, fontFamily: 'Inter, sans-serif' },
         labels: labels.length > 0 ? labels : ['No Bookings'],
-        colors: ['#003366', '#009688', '#FF9800', '#E91E63', '#9C27B0', '#3F51B5', '#4CAF50'],
+        colors: ['#003366', '#009688', '#4F46E5', '#E91E63', '#9C27B0', '#3F51B5', '#4CAF50'],
         legend: { position: 'bottom', fontSize: '12px' },
-        dataLabels: { enabled: true },
+        dataLabels: { enabled: false },
+        tooltip: {
+          y: {
+            formatter: (val) => {
+              const total = filteredBookings.length;
+              if (!total) return '0%';
+              const pct = ((val / total) * 100).toFixed(1);
+              return `${pct}% (${val} meetings)`;
+            },
+          },
+        },
         plotOptions: {
           pie: {
             donut: {
@@ -368,12 +378,12 @@ export default function RoomUtilizationReports() {
   };
 
   return (
-    <Container maxWidth="xl" sx={{ pt: 0, pb: 1.5, px: { xs: 1.5, sm: 3 } }}>
+    <Container maxWidth="xl" disableGutters sx={{ pt: 0, pb: 1.5 }}>
       {/* Top Header */}
       <Box sx={{ display: 'flex', flexDirection: { xs: 'column', md: 'row' }, justifyContent: 'space-between', alignItems: { md: 'center' }, gap: 2, mb: 2 }}>
         <Box>
-          <Typography variant="h5" sx={{ fontWeight: 800, color: 'text.primary', display: 'flex', alignItems: 'center', gap: 1 }}>
-            <AssessmentIcon color="primary" sx={{ fontSize: 28 }} /> Reports
+          <Typography variant="h6" sx={{ fontWeight: 700, fontSize: { xs: '1.05rem', sm: '1.15rem' }, color: 'text.primary', display: 'flex', alignItems: 'center', gap: 1 }}>
+            <AssessmentIcon color="primary" sx={{ fontSize: 22 }} /> Reports
           </Typography>
         </Box>
 
@@ -399,26 +409,43 @@ export default function RoomUtilizationReports() {
 
       {/* Filter Bar */}
       <Paper elevation={0} sx={{ p: 1.5, mb: 2, border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
-        <Grid container spacing={2} alignItems="center">
+        <Grid container spacing={1.5} alignItems="center">
           <Grid item xs={12} md={4}>
-            <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.secondary', display: 'block', mb: 0.5 }}>
-              Time Range Preset:
-            </Typography>
             <ToggleButtonGroup
               value={timeRange}
               exclusive
               onChange={(e, val) => val && handleTimeRangeChange(val)}
               size="small"
-              sx={{ width: '100%' }}
+              aria-label="Time Range Preset"
+              sx={{
+                width: '100%',
+                height: 40,
+                '& .MuiToggleButton-root': {
+                  flex: 1,
+                  height: 40,
+                  textTransform: 'none',
+                  fontWeight: 600,
+                  whiteSpace: 'nowrap',
+                  borderColor: 'divider',
+                  '&:first-of-type': {
+                    borderTopLeftRadius: '12px',
+                    borderBottomLeftRadius: '12px',
+                  },
+                  '&:last-of-type': {
+                    borderTopRightRadius: '12px',
+                    borderBottomRightRadius: '12px',
+                  },
+                },
+              }}
             >
-              <ToggleButton value="today" sx={{ flex: 1, textTransform: 'none', fontWeight: 600 }}>Today</ToggleButton>
-              <ToggleButton value="week" sx={{ flex: 1, textTransform: 'none', fontWeight: 600 }}>7 Days</ToggleButton>
-              <ToggleButton value="month" sx={{ flex: 1, textTransform: 'none', fontWeight: 600 }}>30 Days</ToggleButton>
-              <ToggleButton value="quarter" sx={{ flex: 1, textTransform: 'none', fontWeight: 600 }}>90 Days</ToggleButton>
+              <ToggleButton value="today">Today</ToggleButton>
+              <ToggleButton value="week">7 Days</ToggleButton>
+              <ToggleButton value="month">30 Days</ToggleButton>
+              <ToggleButton value="quarter">90 Days</ToggleButton>
             </ToggleButtonGroup>
           </Grid>
 
-          <Grid item xs={12} sm={6} md={2.5}>
+          <Grid item xs={12} sm={6} md="auto" sx={{ width: { md: 155 } }}>
             <TextField
               label="From Date"
               type="date"
@@ -433,7 +460,7 @@ export default function RoomUtilizationReports() {
             />
           </Grid>
 
-          <Grid item xs={12} sm={6} md={2.5}>
+          <Grid item xs={12} sm={6} md="auto" sx={{ width: { md: 155 } }}>
             <TextField
               label="To Date"
               type="date"
@@ -448,7 +475,7 @@ export default function RoomUtilizationReports() {
             />
           </Grid>
 
-          <Grid item xs={12} sm={6} md={1.5}>
+          <Grid item xs={12} sm={6} md="auto" sx={{ minWidth: { md: 185 }, flex: { md: '1 1 185px' } }}>
             <FormControl fullWidth size="small">
               <InputLabel>Filter Room</InputLabel>
               <Select
@@ -464,7 +491,7 @@ export default function RoomUtilizationReports() {
             </FormControl>
           </Grid>
 
-          <Grid item xs={12} sm={6} md={1.5}>
+          <Grid item xs={12} sm={6} md="auto" sx={{ minWidth: { md: 185 }, flex: { md: '1 1 185px' } }}>
             <FormControl fullWidth size="small">
               <InputLabel>Department</InputLabel>
               <Select
@@ -483,78 +510,66 @@ export default function RoomUtilizationReports() {
       </Paper>
 
       {/* Top Metric Cards */}
-      <Grid container spacing={2} sx={{ mb: 2 }}>
-        <Grid item xs={12} sm={6} md={3}>
-          <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1.5 }}>
-            <Stack direction="row" spacing={1.5} alignItems="center">
-              <Box sx={{ p: 1, borderRadius: 2, bgcolor: '#E0F2FE', color: '#0284C7', display: 'flex' }}>
-                <TrendingUpIcon sx={{ fontSize: 24 }} />
-              </Box>
-              <Box>
-                <Typography variant="h5" sx={{ fontWeight: 800, color: 'text.primary' }}>
-                  {avgUtilizationOverall}%
-                </Typography>
-                <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600 }}>
-                  Avg Room Utilization
-                </Typography>
-              </Box>
-            </Stack>
-          </Card>
-        </Grid>
-
-        <Grid item xs={12} sm={6} md={3}>
-          <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1.5 }}>
-            <Stack direction="row" spacing={1.5} alignItems="center">
-              <Box sx={{ p: 1, borderRadius: 2, bgcolor: '#DCFCE7', color: '#16A34A', display: 'flex' }}>
-                <AccessTimeIcon sx={{ fontSize: 24 }} />
-              </Box>
-              <Box>
-                <Typography variant="h5" sx={{ fontWeight: 800, color: 'text.primary' }}>
-                  {totalBookedHoursOverall} hrs
-                </Typography>
-                <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600 }}>
-                  Total Hours Booked
-                </Typography>
-              </Box>
-            </Stack>
-          </Card>
-        </Grid>
-
-        <Grid item xs={12} sm={6} md={3}>
-          <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1.5 }}>
-            <Stack direction="row" spacing={1.5} alignItems="center">
-              <Box sx={{ p: 1, borderRadius: 2, bgcolor: '#FEF3C7', color: '#D97706', display: 'flex' }}>
-                <MeetingRoomIcon sx={{ fontSize: 24 }} />
-              </Box>
-              <Box sx={{ minWidth: 0 }}>
-                <Typography variant="h6" sx={{ fontWeight: 800, color: 'text.primary', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {mostUtilizedRoom ? mostUtilizedRoom.name : 'N/A'}
-                </Typography>
-                <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600 }}>
-                  Most Utilized ({mostUtilizedRoom ? `${mostUtilizedRoom.utilizationRate}%` : '0%'})
-                </Typography>
-              </Box>
-            </Stack>
-          </Card>
-        </Grid>
-
-        <Grid item xs={12} sm={6} md={3}>
-          <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 1.5 }}>
-            <Stack direction="row" spacing={1.5} alignItems="center">
-              <Box sx={{ p: 1, borderRadius: 2, bgcolor: '#F3E8FF', color: '#9333EA', display: 'flex' }}>
-                <PeopleIcon sx={{ fontSize: 24 }} />
-              </Box>
-              <Box>
-                <Typography variant="h5" sx={{ fontWeight: 800, color: 'text.primary' }}>
-                  {totalBookingsCount}
-                </Typography>
-                <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600 }}>
-                  Total Meetings Held
-                </Typography>
-              </Box>
-            </Stack>
-          </Card>
-        </Grid>
+      <Grid container spacing={1.25} sx={{ mb: 2 }}>
+        {[
+          {
+            value: `${avgUtilizationOverall}%`,
+            label: 'Avg Room Utilization',
+            bg: '#E0F2FE',
+            color: '#0284C7',
+            icon: <TrendingUpIcon sx={{ fontSize: 18 }} />,
+          },
+          {
+            value: `${totalBookedHoursOverall} hrs`,
+            label: 'Total Hours Booked',
+            bg: '#DCFCE7',
+            color: '#16A34A',
+            icon: <AccessTimeIcon sx={{ fontSize: 18 }} />,
+          },
+          {
+            value: mostUtilizedRoom ? mostUtilizedRoom.name : 'N/A',
+            label: `Most Utilized (${mostUtilizedRoom ? `${mostUtilizedRoom.utilizationRate}%` : '0%'})`,
+            bg: '#E0E7FF',
+            color: '#4F46E5',
+            icon: <MeetingRoomIcon sx={{ fontSize: 18 }} />,
+          },
+          {
+            value: totalBookingsCount,
+            label: 'Total Meetings Held',
+            bg: '#F3E8FF',
+            color: '#9333EA',
+            icon: <PeopleIcon sx={{ fontSize: 18 }} />,
+          },
+        ].map((metric) => (
+          <Grid item xs={12} sm={6} md="auto" key={metric.label} sx={{ minWidth: { md: 205 }, maxWidth: { md: 245 }, flex: { md: '1 1 205px' } }}>
+            <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2, py: 0.9, px: 1.25 }}>
+              <Stack direction="row" spacing={1.2} alignItems="center">
+                <Box sx={{ p: 0.75, borderRadius: 1.5, bgcolor: metric.bg, color: metric.color, display: 'flex', flexShrink: 0 }}>
+                  {metric.icon}
+                </Box>
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography
+                    variant="subtitle1"
+                    sx={{
+                      fontWeight: 800,
+                      fontSize: '1rem',
+                      lineHeight: 1.2,
+                      color: 'text.primary',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {metric.value}
+                  </Typography>
+                  <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, fontSize: '0.7rem', lineHeight: 1.2, display: 'block' }}>
+                    {metric.label}
+                  </Typography>
+                </Box>
+              </Stack>
+            </Card>
+          </Grid>
+        ))}
       </Grid>
 
       {/* Main Charts Section */}
@@ -692,7 +707,7 @@ export default function RoomUtilizationReports() {
                               borderRadius: 4,
                               bgcolor: '#E2E8F0',
                               '& .MuiLinearProgress-bar': {
-                                bgcolor: isHigh ? '#0284C7' : isNormal ? '#10B981' : '#F59E0B',
+                                bgcolor: isHigh ? '#0284C7' : isNormal ? '#10B981' : '#4F46E5',
                               },
                             }}
                           />
@@ -722,7 +737,7 @@ export default function RoomUtilizationReports() {
                         sx={{
                           fontWeight: 700,
                           fontSize: 11,
-                          bgcolor: isHigh ? '#E0F2FE' : isNormal ? '#DCFCE7' : '#FEF3C7',
+                          bgcolor: isHigh ? '#E0F2FE' : isNormal ? '#DCFCE7' : '#E0E7FF',
                           color: isHigh ? '#0369A1' : isNormal ? '#15803D' : '#B45309',
                         }}
                       />

@@ -4,7 +4,7 @@ import { Box, useMediaQuery, useTheme } from '@mui/material';
 import Sidebar from './Sidebar.jsx';
 import Header from './Header.jsx';
 
-const DRAWER_WIDTH = 210;
+const DRAWER_WIDTH = 185;
 
 export default function DashboardLayout() {
   const theme = useTheme();
@@ -27,7 +27,7 @@ export default function DashboardLayout() {
         }}
       >
         <Header onMenuClick={() => setMobileOpen(true)} />
-        <Box sx={{ px: { xs: 2, md: 3 }, py: { xs: 1, md: 1.5 } }}>
+        <Box sx={{ px: { xs: 1.5, md: 2 }, py: { xs: 1, md: 1.5 } }}>
           <Outlet />
         </Box>
       </Box>

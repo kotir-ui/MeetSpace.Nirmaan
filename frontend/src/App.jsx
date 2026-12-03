@@ -39,16 +39,48 @@ export default function App() {
           <Route
             path="/meeting-room/reports"
             element={
-              <ProtectedRoute roles={['Super Admin', 'Admin']}>
+              <ProtectedRoute roles={['Super Admin', 'Admin', 'Portal Admin']}>
                 <MeetingRoomBooking view="reports" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/meeting-room/operations"
+            element={
+              <ProtectedRoute roles={['Super Admin', 'Admin', 'Portal Admin', 'Manager']}>
+                <MeetingRoomBooking view="operations" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/meeting-room/approvals"
+            element={
+              <ProtectedRoute roles={['Super Admin', 'Admin', 'Portal Admin', 'Manager']}>
+                <MeetingRoomBooking view="operations" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/meeting-room/rooms"
+            element={
+              <ProtectedRoute roles={['Super Admin', 'Admin', 'Portal Admin']}>
+                <MeetingRoomBooking view="operations" />
               </ProtectedRoute>
             }
           />
           <Route
             path="/meeting-room/admin"
             element={
-              <ProtectedRoute roles={['Super Admin', 'Admin']}>
+              <ProtectedRoute roles={['Super Admin', 'Admin', 'Portal Admin']}>
                 <MeetingRoomBooking view="admin" />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/meeting-room/maintenance"
+            element={
+              <ProtectedRoute roles={['Super Admin', 'Admin', 'Portal Admin']}>
+                <MeetingRoomBooking view="operations" />
               </ProtectedRoute>
             }
           />

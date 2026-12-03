@@ -1,5 +1,8 @@
 import db from '../../../models/index.js';
+import { Op } from 'sequelize';
 import ActivityLog from '../../../models/ActivityLog.js';
+import { hasPermission } from '../../../middleware/authorization.js';
+import { sendBookingCancelledMail } from '../../../services/emailService.js';
 import {
   checkRoomAvailability,
   findAvailableRooms,
@@ -426,39 +429,122 @@ export const updateBooking = async (req, res) => {
 export const cancelBooking = async (req, res) => {
   try {
     const { id } = req.params;
-    const { cancellation_reason } = req.body;
+    const userId = req.user.id;
+    const userRole = req.user?.role?.name || '';
+    const reason = req.body?.reason || req.body?.cancellation_reason || 'Cancelled by user';
 
-    const booking = await MeetingBooking.findByPk(id);
+    const booking = await MeetingBooking.findByPk(id, {
+      include: [
+        { model: User, as: 'organizer', attributes: ['id', 'name', 'email', 'department_id'] },
+        { model: MeetingRoom, as: 'room', attributes: ['id', 'name', 'room_number'] },
+      ],
+    });
     if (!booking) {
       return res.status(404).json({ success: false, message: 'Booking not found' });
     }
 
-    if (['cancelled', 'completed'].includes(booking.booking_status)) {
+    if (!['pending_department_head', 'pending_hr', 'confirmed'].includes(booking.status)) {
       return res.status(409).json({
         success: false,
-        message: `Cannot cancel a ${booking.booking_status} booking`,
+        message: `Cannot cancel a booking with status "${booking.status}"`,
       });
     }
 
+    const canCancelPerm = await hasPermission(userId, 'Bookings', 'Cancel');
+    if (!canCancelPerm) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: Your Bookings:Cancel permission has been revoked.',
+      });
+    }
+
+    const bookingDeptId = booking.department_id || booking.organizer?.department_id;
+    const isOrganizer = Number(booking.organizer_id) === Number(userId);
+    const isAdmin = ['Super Admin', 'Admin', 'Portal Admin'].includes(userRole);
+    const isDeptHead =
+      ['Manager', 'Department Head', 'Department Manager'].includes(userRole) &&
+      bookingDeptId &&
+      Number(bookingDeptId) === Number(req.user.department_id);
+
+    if (!isOrganizer && !isDeptHead && !isAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: Only the booking organizer, their Manager, or Portal Admin / Admin can cancel this booking.',
+      });
+    }
+
+    const previousStatus = booking.status;
+
     // Update booking
     await booking.update({
-      booking_status: 'cancelled',
-      cancellation_reason: cancellation_reason || null,
-      cancelled_by_id: req.user.id,
+      status: 'cancelled',
+      cancellation_reason: reason,
+      cancelled_by_id: userId,
       cancelled_at: new Date(),
     });
 
-    // Log status change
+    // Log status change & activity audit
     await BookingStatusHistory.create({
       meeting_booking_id: booking.id,
-      previous_status: booking.booking_status,
+      previous_status: previousStatus,
       new_status: 'cancelled',
-      changed_by_id: req.user.id,
-      reason: cancellation_reason || 'Booking cancelled',
+      changed_by_id: userId,
+      reason,
     });
+
+    try {
+      await ActivityLog.create({
+        user_id: userId,
+        action: 'BOOKING_CANCELLED',
+        entity_type: 'MeetingBooking',
+        entity_id: booking.id,
+        description: `Cancelled booking #${booking.booking_number} (${booking.title}). Reason: ${reason}`,
+        ip_address: req.ip,
+        user_agent: req.get('User-Agent'),
+      });
+    } catch (logErr) {
+      console.warn('ActivityLog warning:', logErr.message);
+    }
 
     // Notify participants
     await notifyBookingParticipants(booking.id, 'cancelled');
+
+    // Send cancellation emails to Organizer, Department Head, and Admins
+    try {
+      let deptHead = null;
+      if (bookingDeptId) {
+        deptHead = await User.findOne({
+          where: { department_id: bookingDeptId, status: 'active' },
+          include: [{
+            association: 'role',
+            where: { name: { [Op.in]: ['Manager', 'Department Head', 'Department Manager'] } },
+          }],
+        });
+      }
+      const adminUsers = await User.findAll({
+        where: { status: 'active' },
+        include: [{ association: 'role', where: { name: { [Op.in]: ['Super Admin', 'Admin', 'Portal Admin'] } } }],
+      });
+      const adminEmails = adminUsers.map((u) => u.email).filter(Boolean);
+
+      sendBookingCancelledMail({
+        userEmail: booking.organizer?.email,
+        userName: booking.organizer?.name || 'Employee',
+        managerEmail: deptHead?.email,
+        adminEmails,
+        cancellerName: req.user?.name || userRole || 'User',
+        replyTo: req.user?.email,
+        roomName: booking.room?.name || 'Meeting Room',
+        bookingNumber: booking.booking_number,
+        title: booking.title,
+        meetingDate: booking.meeting_date,
+        startTime: booking.start_time,
+        endTime: booking.end_time,
+        reason,
+      }).catch((mailErr) => console.warn('Failed to send cancellation email:', mailErr.message));
+    } catch (mailErr) {
+      console.warn('Unexpected cancellation email error:', mailErr.message);
+    }
 
     res.status(200).json({
       success: true,

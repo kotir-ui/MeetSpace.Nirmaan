@@ -7,10 +7,13 @@ import {
   changeUserStatus,
   deleteUser,
   getUserAccessPreview,
+  getRolePermissions,
+  updateRolePermissions,
+  updateUserPermissions,
 } from '../controllers/userManagementController.js';
 import { getRoles } from '../controllers/userController.js';
 import { requireAuth } from '../middleware/auth.js';
-import { requirePermission } from '../middleware/authorization.js';
+import { requirePermission, requireSuperAdmin } from '../middleware/authorization.js';
 
 const router = Router();
 
@@ -19,6 +22,11 @@ router.use(requireAuth);
 
 // Get roles list (available to all authenticated users)
 router.get('/roles', getRoles);
+
+// Super Admin-only RBAC management endpoints
+router.get('/roles/:id/permissions', requireSuperAdmin, getRolePermissions);
+router.put('/roles/:id/permissions', requireSuperAdmin, updateRolePermissions);
+router.put('/:id/permissions', requireSuperAdmin, updateUserPermissions);
 
 // User management endpoints with permission checks
 router.get('/', requirePermission('Users', 'View'), getAllUsers);

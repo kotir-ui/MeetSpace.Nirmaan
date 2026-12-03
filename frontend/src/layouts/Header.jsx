@@ -25,7 +25,7 @@ import api from '../api/client.js';
 import ChangePasswordDialog from '../components/ChangePasswordDialog.jsx';
 import EditProfileDialog from '../components/EditProfileDialog.jsx';
 
-const NOTIF_COLOR = { info: '#2563EB', success: '#16A34A', warning: '#F59E0B', error: '#DC2626' };
+const NOTIF_COLOR = { info: '#2563EB', success: '#16A34A', warning: '#4F46E5', error: '#DC2626' };
 
 export default function Header({ onMenuClick }) {
   const navigate = useNavigate();
@@ -39,7 +39,7 @@ export default function Header({ onMenuClick }) {
   const [notifications, setNotifications] = useState([]);
   const [unread, setUnread] = useState(0);
 
-  const isAdmin = user?.role === 'Admin' || user?.role === 'Super Admin' || user?.role_name === 'Admin' || user?.role_name === 'Super Admin' || user?.role?.name === 'Admin' || user?.role?.name === 'Super Admin';
+  const isAdmin = ['Super Admin', 'Admin', 'Portal Admin'].includes(user?.role || user?.role_name || user?.role?.name);
 
   const loadNotifications = () =>
     api

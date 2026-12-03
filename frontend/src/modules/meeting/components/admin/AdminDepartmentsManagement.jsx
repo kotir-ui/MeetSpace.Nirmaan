@@ -28,12 +28,15 @@ import {
   Chip,
   Stack,
   Typography,
+  InputAdornment,
 } from '@mui/material';
 import {
   Add as AddIcon,
   Edit as EditIcon,
   Delete as DeleteIcon,
   CorporateFare as DeptIcon,
+  Search as SearchIcon,
+  Clear as ClearIcon,
 } from '@mui/icons-material';
 import api from '../../../../api/client.js';
 
@@ -57,6 +60,8 @@ export default function AdminDepartmentsManagement() {
   const [success, setSuccess] = useState('');
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [headFilter, setHeadFilter] = useState('ALL');
   const [form, setForm] = useState({
     name: '',
     code: '',
@@ -69,6 +74,36 @@ export default function AdminDepartmentsManagement() {
     fetchDepartments();
     fetchUsers();
   }, []);
+
+  // Filtered departments calculation
+  const filteredDepartments = departments.filter((dept) => {
+    const headUser = users.find((u) => u.id === dept.department_head_id) || dept.head;
+    const headName = headUser?.name || `${headUser?.first_name || ''} ${headUser?.last_name || ''}`.trim() || headUser?.email || '';
+
+    const name = dept.name || '';
+    const code = dept.code || '';
+    const desc = dept.description || '';
+    const email = dept.email || '';
+    const searchLower = searchTerm.toLowerCase().trim();
+
+    const matchesSearch =
+      !searchLower ||
+      name.toLowerCase().includes(searchLower) ||
+      code.toLowerCase().includes(searchLower) ||
+      desc.toLowerCase().includes(searchLower) ||
+      email.toLowerCase().includes(searchLower) ||
+      headName.toLowerCase().includes(searchLower);
+
+    if (!matchesSearch) return false;
+
+    if (headFilter === 'WITH_HEAD') {
+      if (!dept.department_head_id && !dept.head) return false;
+    } else if (headFilter === 'WITHOUT_HEAD') {
+      if (dept.department_head_id || dept.head) return false;
+    }
+
+    return true;
+  });
 
   const fetchDepartments = async () => {
     try {
@@ -206,7 +241,6 @@ export default function AdminDepartmentsManagement() {
               </Typography>
             </Box>
           }
-          subheader="Create departments, manage organization hierarchy, and assign department heads"
           action={
             <Button
               variant="contained"
@@ -221,10 +255,106 @@ export default function AdminDepartmentsManagement() {
         <CardContent sx={{ pt: 0 }}>
           {loading && <CircularProgress size={28} sx={{ my: 2, display: 'block', mx: 'auto' }} />}
 
+          {/* Filter Bar */}
+          <Box sx={{ mb: 2.5, p: 1.5, bgcolor: 'action.hover', borderRadius: 2, border: '1px solid', borderColor: 'divider' }}>
+            <Box
+              sx={{
+                display: 'flex',
+                flexDirection: { xs: 'column', sm: 'row' },
+                flexWrap: 'wrap',
+                gap: 1.5,
+                alignItems: 'center',
+              }}
+            >
+              <TextField
+                placeholder="Search by department name, code, head, or description..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                size="small"
+                sx={{
+                  flex: { xs: '1 1 100%', sm: '1 1 260px' },
+                  minWidth: { xs: '100%', sm: 220 },
+                  bgcolor: 'background.paper',
+                  borderRadius: 1,
+                }}
+                InputProps={{
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <SearchIcon fontSize="small" color="action" />
+                    </InputAdornment>
+                  ),
+                  endAdornment: searchTerm ? (
+                    <InputAdornment position="end">
+                      <IconButton size="small" onClick={() => setSearchTerm('')} edge="end">
+                        <ClearIcon fontSize="small" />
+                      </IconButton>
+                    </InputAdornment>
+                  ) : null,
+                }}
+              />
+
+              <FormControl
+                size="small"
+                sx={{
+                  flex: { xs: '1 1 100%', sm: '0 0 auto' },
+                  minWidth: { xs: '100%', sm: 180 },
+                  bgcolor: 'background.paper',
+                  borderRadius: 1,
+                }}
+              >
+                <InputLabel>Head Assignment</InputLabel>
+                <Select
+                  value={headFilter}
+                  onChange={(e) => setHeadFilter(e.target.value)}
+                  label="Head Assignment"
+                >
+                  <MenuItem value="ALL">All Departments</MenuItem>
+                  <MenuItem value="WITH_HEAD">With Head Assigned</MenuItem>
+                  <MenuItem value="WITHOUT_HEAD">Unassigned Head</MenuItem>
+                </Select>
+              </FormControl>
+
+              {(searchTerm || headFilter !== 'ALL') && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  startIcon={<ClearIcon fontSize="small" />}
+                  onClick={() => {
+                    setSearchTerm('');
+                    setHeadFilter('ALL');
+                  }}
+                  sx={{
+                    textTransform: 'none',
+                    whiteSpace: 'nowrap',
+                    height: 40,
+                    px: 1.5,
+                    flexShrink: 0,
+                    width: { xs: '100%', sm: 'auto' },
+                  }}
+                >
+                  Clear Filters
+                </Button>
+              )}
+            </Box>
+
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mt: 1, px: 0.5 }}>
+              <Typography variant="caption" color="text.secondary">
+                Showing <strong>{filteredDepartments.length}</strong> of {departments.length} departments
+              </Typography>
+              {(searchTerm || headFilter !== 'ALL') && (
+                <Typography variant="caption" color="primary" sx={{ fontWeight: 500 }}>
+                  Filters applied
+                </Typography>
+              )}
+            </Box>
+          </Box>
+
           <TableContainer>
             <Table>
               <TableHead>
                 <TableRow sx={{ bgcolor: 'action.hover' }}>
+                  <TableCell sx={{ fontWeight: 600, width: 60 }} align="center">S.No</TableCell>
                   <TableCell sx={{ fontWeight: 600 }}>Code</TableCell>
                   <TableCell sx={{ fontWeight: 600 }}>Department Name</TableCell>
                   <TableCell sx={{ fontWeight: 600 }}>Department Head</TableCell>
@@ -233,12 +363,15 @@ export default function AdminDepartmentsManagement() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {departments.map((dept) => {
+                {filteredDepartments.map((dept, index) => {
                   const headUser = users.find((u) => u.id === dept.department_head_id) || dept.head;
                   const headName = headUser?.name || `${headUser?.first_name || ''} ${headUser?.last_name || ''}`.trim() || headUser?.email || '-';
 
                   return (
                     <TableRow key={dept.id} hover>
+                      <TableCell align="center" sx={{ color: 'text.secondary', fontWeight: 600 }}>
+                        {index + 1}
+                      </TableCell>
                       <TableCell>
                         <Chip
                           label={dept.code || 'DEPT'}
@@ -297,6 +430,27 @@ export default function AdminDepartmentsManagement() {
 
           {departments.length === 0 && !loading && (
             <Alert severity="info" sx={{ mt: 2 }}>No departments found. Click "Add Department" to create one.</Alert>
+          )}
+
+          {departments.length > 0 && filteredDepartments.length === 0 && !loading && (
+            <Alert
+              severity="info"
+              sx={{ mt: 2 }}
+              action={
+                <Button
+                  color="inherit"
+                  size="small"
+                  onClick={() => {
+                    setSearchTerm('');
+                    setHeadFilter('ALL');
+                  }}
+                >
+                  Clear Filters
+                </Button>
+              }
+            >
+              No departments match the selected filters.
+            </Alert>
           )}
         </CardContent>
       </Card>

@@ -1,10 +1,16 @@
 import db from '../../../models/index.js';
+import { Op } from 'sequelize';
 import ActivityLog from '../../../models/ActivityLog.js';
 import {
+  createNotification,
   notifyBookingApproval,
 } from '../services/notificationService.js';
+import {
+  sendBookingApprovedMail,
+  sendDepartmentHeadAllocationMail,
+} from '../../../services/emailService.js';
 
-const { ApprovalRequest, ApprovalHistory, MeetingBooking, User, BookingStatusHistory } = db;
+const { ApprovalRequest, ApprovalHistory, MeetingBooking, MeetingRoom, User, Department, BookingStatusHistory } = db;
 
 /**
  * Get all approval requests with filtering
@@ -198,16 +204,15 @@ export const approveBooking = async (req, res) => {
     // Update booking status
     const booking = await MeetingBooking.findByPk(approval.meeting_booking_id);
     if (booking) {
-      const oldStatus = booking.approval_status;
+      const previousStatus = booking.status;
       await booking.update({
-        approval_status: 'approved',
-        booking_status: 'confirmed',
+        status: 'confirmed',
       });
 
       // Log status change
       await BookingStatusHistory.create({
         meeting_booking_id: booking.id,
-        previous_status: booking.status,
+        previous_status: previousStatus,
         new_status: 'confirmed',
         changed_by_id: req.user.id,
         reason: `Approved by ${approval.approver_type}`,
@@ -215,6 +220,75 @@ export const approveBooking = async (req, res) => {
 
       // Notify organizer
       await notifyBookingApproval(booking.id, 'approved', comments);
+
+      // Send confirmation email to organizer & allocation alert to Department Head
+      try {
+        const organizer = await User.findByPk(booking.organizer_id);
+        const room = await MeetingRoom.findByPk(booking.meeting_room_id);
+        const roomName = room?.name || 'Meeting Room';
+        const organizerName = organizer?.name || 'Employee';
+        const targetDeptId = booking.department_id || organizer?.department_id;
+
+        let deptHeadUser = null;
+        if (targetDeptId) {
+          deptHeadUser = await User.findOne({
+            where: { department_id: targetDeptId, status: 'active' },
+            include: [{
+              association: 'role',
+              where: { name: { [Op.in]: ['Department Head', 'Department Manager', 'Manager'] } },
+            }],
+          });
+        }
+        if (!deptHeadUser && targetDeptId) {
+          const dept = await Department.findByPk(targetDeptId);
+          if (dept?.department_head_id) {
+            deptHeadUser = await User.findByPk(dept.department_head_id);
+          }
+        }
+
+        if (deptHeadUser && deptHeadUser.id !== req.user.id) {
+          const approverRole = req.user?.role?.name || 'Admin';
+          const approverLabel = req.user?.name ? `${approverRole} (${req.user.name})` : approverRole;
+          const allocMsg = `Your team member ${organizerName} has been allocated ${roomName} by ${approverLabel} from ${booking.start_time} to ${booking.end_time} on ${booking.meeting_date}.`;
+          await createNotification(
+            deptHeadUser.id,
+            '✅ Team Room Allocation Confirmed',
+            allocMsg,
+            'confirmed',
+            booking.id
+          );
+
+          sendDepartmentHeadAllocationMail({
+            deptHeadEmail: deptHeadUser.email,
+            deptHeadName: deptHeadUser.name || 'Manager',
+            employeeName: organizerName,
+            roomName,
+            approverLabel,
+            startTime: booking.start_time,
+            endTime: booking.end_time,
+            meetingDate: booking.meeting_date,
+            bookingNumber: booking.booking_number,
+            title: booking.title,
+          }).catch((err) => console.warn('Failed to send Manager allocation email:', err.message));
+        }
+
+        sendBookingApprovedMail({
+          userEmail: organizer?.email,
+          userName: organizerName,
+          managerEmail: null,
+          managerName: deptHeadUser?.name || 'Department Head',
+          approverName: req.user?.name || 'Administrator',
+          replyTo: req.user?.email,
+          roomName,
+          bookingNumber: booking.booking_number,
+          title: booking.title,
+          meetingDate: booking.meeting_date,
+          startTime: booking.start_time,
+          endTime: booking.end_time,
+        }).catch((err) => console.warn('Failed to send booking approved email:', err.message));
+      } catch (mailErr) {
+        console.warn('Email notification error on approval:', mailErr.message);
+      }
     }
 
     // Log activity

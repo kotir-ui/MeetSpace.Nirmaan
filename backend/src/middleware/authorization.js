@@ -14,7 +14,7 @@ export const getEffectivePermissions = async (userId) => {
         {
           model: Role,
           as: 'role',
-          attributes: ['id'],
+          attributes: ['id', 'name'],
           include: [
             {
               model: RolePermission,
@@ -46,6 +46,19 @@ export const getEffectivePermissions = async (userId) => {
     });
 
     if (!user) return null;
+
+    // Super Admin always bypasses revocations and holds all permissions
+    if (user.role?.name === 'Super Admin') {
+      const allPerms = await Permission.findAll({ attributes: ['id', 'module', 'action'] });
+      return allPerms.map((p) => ({
+        id: p.id,
+        module: p.module,
+        action: p.action,
+        status: 'granted',
+        scope: null,
+        type: 'role',
+      }));
+    }
 
     // Build permissions map
     const permissions = new Map();
@@ -83,6 +96,32 @@ export const getEffectivePermissions = async (userId) => {
     console.error('Error getting effective permissions:', err);
     return [];
   }
+};
+
+/**
+ * Get flat array of granted "Module:Action" permission keys for a user
+ */
+export const getEffectivePermissionKeys = async (userId) => {
+  const effective = await getEffectivePermissions(userId);
+  if (!effective) return [];
+  return effective
+    .filter((p) => p.status === 'granted')
+    .map((p) => `${p.module}:${p.action}`);
+};
+
+/**
+ * Middleware: Exclusive Super Admin RBAC guard
+ */
+export const requireSuperAdmin = (req, res, next) => {
+  if (!req.user) {
+    return res.status(401).json({ message: 'Authentication required' });
+  }
+  if (req.user?.role?.name !== 'Super Admin') {
+    return res.status(403).json({
+      message: 'Forbidden: Only Super Admin can manage roles and permissions.',
+    });
+  }
+  next();
 };
 
 /**

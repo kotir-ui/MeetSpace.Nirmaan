@@ -266,17 +266,38 @@ export default function Landing() {
                 <Button
                   size="large"
                   variant="contained"
-                  color="secondary"
                   onClick={handleLaunch}
                   startIcon={<MeetingRoomRoundedIcon />}
                   endIcon={<ArrowForwardIcon />}
                   sx={{
-                    py: 1.3,
-                    px: 3.5,
+                    py: 1.4,
+                    px: 3.75,
                     fontWeight: 700,
                     fontSize: '1rem',
-                    borderRadius: 2,
-                    boxShadow: '0 8px 24px rgba(27,78,245,0.3)',
+                    letterSpacing: 0.2,
+                    borderRadius: '9999px',
+                    color: '#FFFFFF',
+                    bgcolor: '#324E90',
+                    background: 'linear-gradient(135deg, #324E90 0%, #3E5FA8 100%)',
+                    border: '1px solid rgba(255, 255, 255, 0.22)',
+                    boxShadow: '0 10px 26px rgba(10, 20, 45, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.18)',
+                    transition: 'all 0.22s ease',
+                    '& .MuiButton-endIcon': {
+                      transition: 'transform 0.22s ease',
+                    },
+                    '&:hover': {
+                      bgcolor: '#3B5CA8',
+                      background: 'linear-gradient(135deg, #3B5CA8 0%, #4A6FC4 100%)',
+                      borderColor: 'rgba(255, 255, 255, 0.38)',
+                      transform: 'translateY(-2px)',
+                      boxShadow: '0 14px 32px rgba(50, 78, 144, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.24)',
+                      '& .MuiButton-endIcon': {
+                        transform: 'translateX(4px)',
+                      },
+                    },
+                    '&:active': {
+                      transform: 'translateY(0)',
+                    },
                   }}
                 >
                   {user ? 'Enter MeetSpace' : 'Book a Meeting Room'}

@@ -1,6 +1,11 @@
 import db from '../models/index.js';
 import { Op } from 'sequelize';
-import { sendBookingApprovedMail, sendBookingRejectedMail, sendStatusEmail } from '../../../services/emailService.js';
+import {
+  sendBookingRequestMail,
+  sendBookingApprovedMail,
+  sendBookingRejectedMail,
+  sendDepartmentHeadAllocationMail,
+} from '../../../services/emailService.js';
 
 const { MeetingBooking, MeetingRoom, ApprovalRequest, ApprovalHistory, User, Department, Notification, BookingStatusHistory } = db;
 
@@ -39,7 +44,8 @@ export const getPendingApprovals = async (req, res) => {
   try {
     const userId = req.user.id;
     const userRole = req.user?.role?.name || '';
-    const isAdminOrManager = ['Super Admin', 'Admin', 'Department Manager', 'Manager', 'superadmin', 'admin', 'manager'].some(
+    const isAdmin = ['Super Admin', 'Admin', 'Portal Admin'].includes(userRole);
+    const isAdminOrManager = ['Super Admin', 'Admin', 'Portal Admin', 'Manager', 'Department Head', 'Department Manager'].some(
       (r) => userRole.toLowerCase().includes(r.toLowerCase())
     );
     const { approverType } = req.query;
@@ -182,7 +188,8 @@ export const approveBooking = async (req, res) => {
     const { id } = req.params;
     const userId = req.user.id;
     const userRole = req.user?.role?.name || '';
-    const isAdminOrManager = ['Super Admin', 'Admin', 'Department Manager', 'Manager', 'superadmin', 'admin', 'manager'].some(
+    const isAdmin = ['Super Admin', 'Admin', 'Portal Admin'].includes(userRole);
+    const isAdminOrManager = ['Super Admin', 'Admin', 'Portal Admin', 'Manager', 'Department Head', 'Department Manager'].some(
       (r) => userRole.toLowerCase().includes(r.toLowerCase())
     );
     const { comments, alternateRoomId, roomId } = req.body;
@@ -283,12 +290,12 @@ export const approveBooking = async (req, res) => {
       // After department head approval, move to HR / Admin
       newStatus = 'pending_hr';
 
-      // Notify Admins / HR
+      // Notify Admins / Portal Admins
       const adminUsers = await User.findAll({
         where: { status: 'active' },
         include: [{
           association: 'role',
-          where: { name: { [Op.in]: ['Super Admin', 'Admin'] } },
+          where: { name: { [Op.in]: ['Super Admin', 'Admin', 'Portal Admin'] } },
         }],
       });
 
@@ -425,41 +432,72 @@ export const approveBooking = async (req, res) => {
 
       try {
         const organizer = await User.findByPk(booking.organizer_id);
-        let managerUser = null;
-        if (organizer?.manager_id) {
-          managerUser = await User.findByPk(organizer.manager_id);
+        const organizerName = organizer?.name || 'Employee';
+        const targetDeptId = booking.department_id || organizer?.department_id;
+
+        let deptHeadUser = null;
+        if (targetDeptId) {
+          deptHeadUser = await User.findOne({
+            where: { department_id: targetDeptId, status: 'active' },
+            include: [{
+              association: 'role',
+              where: { name: { [Op.in]: ['Department Head', 'Department Manager', 'Manager'] } },
+            }],
+          });
         }
-        if (!managerUser && organizer?.department_head_id) {
-          managerUser = await User.findByPk(organizer.department_head_id);
-        }
-        if (!managerUser && booking.department_id) {
-          const dept = await Department.findByPk(booking.department_id);
+        if (!deptHeadUser && targetDeptId) {
+          const dept = await Department.findByPk(targetDeptId);
           if (dept?.department_head_id) {
-            managerUser = await User.findByPk(dept.department_head_id);
+            deptHeadUser = await User.findByPk(dept.department_head_id);
           }
         }
+        if (!deptHeadUser && organizer?.department_head_id) {
+          deptHeadUser = await User.findByPk(organizer.department_head_id);
+        }
+        if (!deptHeadUser && organizer?.manager_id) {
+          deptHeadUser = await User.findByPk(organizer.manager_id);
+        }
 
-        if (managerUser && managerUser.id !== userId) {
+        if (deptHeadUser && deptHeadUser.id !== userId) {
+          const approverLabel = req.user?.name ? `${userRole || 'Admin'} (${req.user.name})` : (userRole || 'Admin');
+          const allocMsg = `Your team member ${organizerName} has been allocated ${displayRoomName} by ${approverLabel} from ${booking.start_time} to ${booking.end_time} on ${booking.meeting_date}.`;
           await createNotification(
-            managerUser.id,
-            '✅ Meeting Booking Approved',
-            `The room booking "${booking.title}" in ${displayRoomName} for ${organizer?.name || 'your team member'} on ${booking.meeting_date} (${booking.start_time} - ${booking.end_time}) has been officially APPROVED.`,
+            deptHeadUser.id,
+            '✅ Team Room Allocation Confirmed',
+            allocMsg,
             'confirmed',
             booking.id
           );
+
+          sendDepartmentHeadAllocationMail({
+            deptHeadEmail: deptHeadUser.email,
+            deptHeadName: deptHeadUser.name || 'Manager',
+            employeeName: organizerName,
+            roomName: displayRoomName,
+            approverLabel,
+            startTime: booking.start_time,
+            endTime: booking.end_time,
+            meetingDate: booking.meeting_date,
+            bookingNumber: booking.booking_number,
+            title: booking.title,
+          }).catch(err => console.warn('Failed to send Manager allocation email:', err.message));
         }
 
-        // Email back to User
-        try {
-          sendStatusEmail({
-            employee: organizer,
-            booking,
-            room: { name: displayRoomName },
-            status: 'APPROVED',
-          }).catch(err => console.warn('Failed to send status email:', err.message));
-        } catch (mailErr) {
-          console.warn('Unexpected error starting email task:', mailErr.message);
-        }
+        // Final booking confirmation email to the Employee (organizer)
+        sendBookingApprovedMail({
+          userEmail: organizer?.email,
+          userName: organizerName,
+          managerEmail: null,
+          managerName: deptHeadUser?.name || 'Department Head',
+          approverName: req.user?.name || 'Administrator',
+          replyTo: req.user?.email,
+          roomName: displayRoomName,
+          bookingNumber: booking.booking_number,
+          title: booking.title,
+          meetingDate: booking.meeting_date,
+          startTime: booking.start_time,
+          endTime: booking.end_time,
+        }).catch(err => console.warn('Failed to send booking approved email:', err.message));
       } catch (mailErr) {
         console.warn('Failed to send booking approved email:', mailErr.message);
       }
@@ -478,7 +516,8 @@ export const rejectBooking = async (req, res) => {
     const { id } = req.params;
     const userId = req.user.id;
     const userRole = req.user?.role?.name || '';
-    const isAdminOrManager = ['Super Admin', 'Admin', 'Department Manager', 'Manager', 'superadmin', 'admin', 'manager'].some(
+    const isAdmin = ['Super Admin', 'Admin', 'Portal Admin'].includes(userRole);
+    const isAdminOrManager = ['Super Admin', 'Admin', 'Portal Admin', 'Manager', 'Department Head', 'Department Manager'].some(
       (r) => userRole.toLowerCase().includes(r.toLowerCase())
     );
     const { comments } = req.body;
@@ -555,17 +594,20 @@ export const rejectBooking = async (req, res) => {
 
       const room = await MeetingRoom.findByPk(booking.meeting_room_id);
 
-      try {
-        sendStatusEmail({
-          employee: organizer,
-          booking,
-          room,
-          status: 'REJECTED',
-          reason: comments || 'Administrative decision',
-        }).catch(err => console.warn('Failed to send status email:', err.message));
-      } catch (mailErr) {
-        console.warn('Unexpected error starting email task:', mailErr.message);
-      }
+      sendBookingRejectedMail({
+        userEmail: organizer?.email,
+        userName: organizer?.name || 'User',
+        managerEmail: managerUser?.email,
+        rejecterName: req.user?.name || 'Administrator',
+        replyTo: req.user?.email,
+        roomName: room?.name || 'Meeting Room',
+        bookingNumber: booking.booking_number,
+        title: booking.title,
+        meetingDate: booking.meeting_date,
+        startTime: booking.start_time,
+        endTime: booking.end_time,
+        reason: comments || 'Administrative decision',
+      }).catch(err => console.warn('Failed to send booking rejected email:', err.message));
     } catch (mailErr) {
       console.warn('Failed to send rejection email:', mailErr.message);
     }

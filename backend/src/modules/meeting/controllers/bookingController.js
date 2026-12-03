@@ -1,6 +1,13 @@
 import db from '../models/index.js';
 import { Op } from 'sequelize';
-import { sendBookingRequestMail, sendSubmissionEmails } from '../../../services/emailService.js';
+import ActivityLog from '../../../models/ActivityLog.js';
+import { hasPermission } from '../../../middleware/authorization.js';
+import {
+  sendBookingRequestMail,
+  sendBookingSubmittedConfirmationMail,
+  sendBookingCancelledMail,
+} from '../../../services/emailService.js';
+import { isRoomInMaintenanceWindow } from './roomController.js';
 
 const { MeetingBooking, MeetingRoom, User, Department, BookingParticipant, ApprovalRequest, Notification, BookingStatusHistory } = db;
 
@@ -274,12 +281,17 @@ export const checkAvailability = async (req, res) => {
       return res.status(404).json({ success: false, error: 'Room not found' });
     }
 
+    const maintBlock = isRoomInMaintenanceWindow(room, date, parsedStartTime, parsedEndTime);
+    if (maintBlock) {
+      return res.json({ success: true, available: false, conflicts: 1, reason: maintBlock });
+    }
+
     // Check for conflicts (excluding rejected/cancelled bookings)
     const conflicts = await MeetingBooking.findAll({
       where: {
         meeting_room_id: roomId,
         meeting_date: date,
-        status: { [Op.notIn]: ['rejected', 'cancelled'] },
+        status: { [Op.notIn]: ['rejected', 'cancelled', 'completed'] },
         [Op.or]: [
           { start_time: { [Op.lt]: parsedEndTime }, end_time: { [Op.gt]: parsedStartTime } },
         ],
@@ -322,8 +334,24 @@ export const createBooking = async (req, res) => {
       additionalNotes,
       participant_names,
       participants,
+      recurrence_type,
+      recurrenceType: reqRecurrenceType,
+      recurrence_end_date,
+      recurrenceEndDate: reqRecurrenceEndDate,
+      custom_slots,
+      customSlots: reqCustomSlots,
     } = req.body;
 
+    const ALLOWED_MEETING_TYPES = [
+      'internal_meeting',
+      'client_meeting',
+      'team_meeting',
+      'board_meeting',
+      'training',
+      'presentation',
+      'interview',
+      'other',
+    ];
     const title = reqTitle || reqPurpose || 'Meeting';
     const purpose = reqPurpose || title;
     const meetingDate = reqDate || meeting_date;
@@ -331,9 +359,13 @@ export const createBooking = async (req, res) => {
     const endTime = convertTo24Hour(reqEnd || end_time);
     const roomId = reqRoom || room_id;
     const departmentId = reqDept || department_id || req.user.department_id;
-    const finalMeetingType = meetingType || meeting_type || 'internal_meeting';
+    const rawMeetingType = meetingType || meeting_type;
+    const finalMeetingType = ALLOWED_MEETING_TYPES.includes(rawMeetingType) ? rawMeetingType : 'internal_meeting';
     const finalParticipantsCount = participantsCount || participants_count || number_of_participants || 1;
     const notes = additionalNotes || participant_names || '';
+    const recurrenceType = recurrence_type || reqRecurrenceType || null;
+    const recurrenceEndDate = recurrence_end_date || reqRecurrenceEndDate || null;
+    const customSlots = Array.isArray(custom_slots) ? custom_slots : (Array.isArray(reqCustomSlots) ? reqCustomSlots : null);
 
     // Validate required fields
     if (!title || !meetingDate || !startTime || !endTime || !roomId) {
@@ -358,54 +390,113 @@ export const createBooking = async (req, res) => {
       });
     }
 
-    // Check for time conflicts
-    const conflicts = await MeetingBooking.findAll({
-      where: {
-        meeting_room_id: roomId,
-        meeting_date: meetingDate,
-        status: { [Op.notIn]: ['rejected', 'cancelled'] },
-        [Op.or]: [
-          { start_time: { [Op.lt]: endTime }, end_time: { [Op.gt]: startTime } },
-        ],
-      },
-    });
-
-    if (conflicts.length > 0) {
-      return res.status(409).json({ success: false, error: 'Room is already booked for this time slot' });
-    }
-
-    // Generate booking number
-    const bookingNumber = await generateBookingNumber();
-
-    // Create booking
-    const booking = await MeetingBooking.create({
-      booking_number: bookingNumber,
-      title,
-      purpose,
-      meeting_date: meetingDate,
-      start_time: startTime,
-      end_time: endTime,
-      meeting_room_id: roomId,
-      organizer_id: userId,
-      department_id: departmentId || null,
-      meeting_type: finalMeetingType,
-      participants_count: finalParticipantsCount,
-      external_participants_count: externalParticipantsCount || 0,
-      is_external_meeting: isExternalMeeting || false,
-      required_facilities: requiredFacilities,
-      additional_notes: notes,
-      status: 'pending_department_head',
-    });
-
-    // Add participants
-    if (participants && participants.length > 0) {
-      const participantRecords = participants.map(p => ({
-        meeting_booking_id: booking.id,
-        participant_id: p.id,
-        is_required: p.isRequired !== false,
+    // Build target slots (single, recurring pattern, or custom dates & times)
+    let targetSlots = [{ date: meetingDate, startTime, endTime }];
+    if (recurrenceType === 'custom') {
+      if (!customSlots || customSlots.length === 0) {
+        return res.status(400).json({ success: false, error: 'Please add at least one Custom Date & Time slot.' });
+      }
+      targetSlots = customSlots.slice(0, 60).map((s) => ({
+        date: s.date || s.meeting_date || meetingDate,
+        startTime: convertTo24Hour(s.startTime || s.start_time || startTime),
+        endTime: convertTo24Hour(s.endTime || s.end_time || endTime),
       }));
-      await BookingParticipant.bulkCreate(participantRecords);
+    } else if (recurrenceType) {
+      if (!recurrenceEndDate) {
+        return res.status(400).json({ success: false, error: 'Please select a Recurrence End Date.' });
+      }
+      if (recurrenceEndDate < meetingDate) {
+        return res.status(400).json({ success: false, error: 'Recurrence End Date must be on or after the start date.' });
+      }
+
+      const generated = [];
+      const cur = new Date(`${meetingDate}T00:00:00`);
+      const end = new Date(`${recurrenceEndDate}T00:00:00`);
+      while (cur <= end && generated.length < 60) {
+        const day = cur.getDay();
+        if (recurrenceType !== 'weekdays' || (day !== 0 && day !== 6)) {
+          const y = cur.getFullYear();
+          const m = String(cur.getMonth() + 1).padStart(2, '0');
+          const d = String(cur.getDate()).padStart(2, '0');
+          generated.push({ date: `${y}-${m}-${d}`, startTime, endTime });
+        }
+        if (recurrenceType === 'alternate_days') cur.setDate(cur.getDate() + 2);
+        else if (recurrenceType === 'weekly') cur.setDate(cur.getDate() + 7);
+        else if (recurrenceType === 'monthly') cur.setMonth(cur.getMonth() + 1);
+        else cur.setDate(cur.getDate() + 1);
+      }
+
+      if (generated.length === 0) {
+        return res.status(400).json({ success: false, error: 'No matching dates found in the selected recurrence range.' });
+      }
+      targetSlots = generated;
     }
+
+    const targetDates = Array.from(new Set(targetSlots.map((s) => s.date)));
+
+    // Check maintenance / pause-booking windows and conflicts across all target slots
+    for (const slot of targetSlots) {
+      const maintReason = isRoomInMaintenanceWindow(room, slot.date, slot.startTime, slot.endTime);
+      if (maintReason) {
+        return res.status(409).json({
+          success: false,
+          error: `Booking paused on ${slot.date}: ${maintReason}`,
+        });
+      }
+
+      const slotConflict = await MeetingBooking.findOne({
+        where: {
+          meeting_room_id: roomId,
+          meeting_date: slot.date,
+          status: { [Op.notIn]: ['rejected', 'cancelled', 'completed'] },
+          start_time: { [Op.lt]: slot.endTime },
+          end_time: { [Op.gt]: slot.startTime },
+        },
+      });
+      if (slotConflict) {
+        return res.status(409).json({
+          success: false,
+          error: `Room is already booked on ${slot.date} (${slot.startTime.slice(0, 5)} - ${slot.endTime.slice(0, 5)})`,
+        });
+      }
+    }
+
+    // Create booking(s)
+    const createdBookings = [];
+    for (const slot of targetSlots) {
+      const bookingNumber = await generateBookingNumber();
+      const b = await MeetingBooking.create({
+        booking_number: bookingNumber,
+        title,
+        purpose,
+        meeting_date: slot.date,
+        start_time: slot.startTime,
+        end_time: slot.endTime,
+        meeting_room_id: roomId,
+        organizer_id: userId,
+        department_id: departmentId || null,
+        meeting_type: finalMeetingType,
+        participants_count: finalParticipantsCount,
+        external_participants_count: externalParticipantsCount || 0,
+        is_external_meeting: isExternalMeeting || false,
+        required_facilities: requiredFacilities,
+        additional_notes: notes,
+        status: 'pending_department_head',
+      });
+
+      if (participants && participants.length > 0) {
+        const participantRecords = participants.map(p => ({
+          meeting_booking_id: b.id,
+          participant_id: p.id,
+          is_required: p.isRequired !== false,
+        }));
+        await BookingParticipant.bulkCreate(participantRecords);
+      }
+      createdBookings.push(b);
+    }
+
+    const booking = createdBookings[0];
+    const bookingNumber = booking.booking_number;
 
     // Fetch detailed requester info
     const requester = await User.findByPk(userId, {
@@ -419,112 +510,164 @@ export const createBooking = async (req, res) => {
     const deptName = requester?.departmentGroup?.name || 'General';
     const roomName = room.name || 'Meeting Room';
 
-    // 1. Resolve Manager / Department Head
+    // 1. Resolve active Manager for requester's department
+    const targetDeptId = departmentId || requester?.department_id;
     let managerUser = null;
-    if (requester?.manager_id) {
-      managerUser = await User.findByPk(requester.manager_id);
-    }
-    if (!managerUser && requester?.department_head_id) {
-      managerUser = await User.findByPk(requester.department_head_id);
+    if (targetDeptId) {
+      managerUser = await User.findOne({
+        where: { department_id: targetDeptId, status: 'active', id: { [Op.ne]: userId } },
+        include: [{
+          association: 'role',
+          where: { name: { [Op.in]: ['Manager', 'Department Head', 'Department Manager'] } },
+        }],
+      });
     }
     if (!managerUser && requester?.departmentGroup?.department_head_id) {
       managerUser = await User.findByPk(requester.departmentGroup.department_head_id);
     }
-    if (!managerUser && departmentId) {
-      const dept = await Department.findByPk(departmentId);
+    if (!managerUser && targetDeptId) {
+      const dept = await Department.findByPk(targetDeptId);
       if (dept?.department_head_id) {
         managerUser = await User.findByPk(dept.department_head_id);
       }
     }
-    if (!managerUser && departmentId) {
-      managerUser = await User.findOne({
-        where: { department_id: departmentId, status: 'active', id: { [Op.ne]: userId } },
-        include: [{
-          association: 'role',
-          where: { name: { [Op.in]: ['Department Manager', 'Manager', 'Admin', 'Super Admin'] } },
-        }],
-      });
+    if (!managerUser && requester?.department_head_id) {
+      managerUser = await User.findByPk(requester.department_head_id);
+    }
+    if (!managerUser && requester?.manager_id) {
+      managerUser = await User.findByPk(requester.manager_id);
     }
 
-    // 2. Resolve Admins and Super Admins
+    // 2. Resolve Room Handler (room_manager_id) and Admins / Super Admins
+    let roomHandler = null;
+    if (room.room_manager_id) {
+      roomHandler = await User.findByPk(room.room_manager_id);
+    }
+
     const adminUsers = await User.findAll({
       where: { status: 'active' },
       include: [{
         association: 'role',
-        where: { name: { [Op.in]: ['Super Admin', 'Admin'] } },
+        where: { name: { [Op.in]: ['Super Admin', 'Admin', 'Portal Admin'] } },
       }],
     });
 
-    // 3. Create Approval Request & send alert to Manager
-    if (managerUser && managerUser.id !== userId) {
-      await ApprovalRequest.create({
-        meeting_booking_id: booking.id,
-        approver_id: managerUser.id,
-        approver_type: 'department_head',
-        status: 'pending',
-      });
+    const handlerUsers = [...adminUsers];
+    if (roomHandler && !handlerUsers.some((u) => u.id === roomHandler.id)) {
+      handlerUsers.push(roomHandler);
+    }
 
+    // 3. Create Approval Requests & Status History for every created booking
+    for (const b of createdBookings) {
+      if (managerUser && managerUser.id !== userId) {
+        await ApprovalRequest.create({
+          meeting_booking_id: b.id,
+          approver_id: managerUser.id,
+          approver_type: 'department_head',
+          status: 'pending',
+        });
+      }
+
+      for (const handler of handlerUsers) {
+        if (handler.id !== userId && (!managerUser || handler.id !== managerUser.id)) {
+          try {
+            await ApprovalRequest.create({
+              meeting_booking_id: b.id,
+              approver_id: handler.id,
+              approver_type: 'hr',
+              status: 'pending',
+            });
+          } catch (e) {
+            // ignore duplicate entry if any
+          }
+        }
+      }
+
+      await logStatusChange(b.id, null, 'pending_department_head', userId, 'Initial booking creation');
+    }
+
+    const seriesLabel = createdBookings.length > 1
+      ? `${createdBookings.length} recurring dates (${targetDates[0]} to ${targetDates[targetDates.length - 1]})`
+      : `${meetingDate}`;
+
+    if (managerUser && managerUser.id !== userId) {
       await createNotification(
         managerUser.id,
-        '📋 New Booking Request - Manager Approval Required',
-        `${requesterName} requested booking "${title}" for ${roomName} on ${meetingDate} (${startTime} - ${endTime}). Please review and approve.`,
+        '📋 New Booking Request - Department Head Approval Required',
+        `Your team member ${requesterName} has requested ${roomName} on ${seriesLabel} from ${startTime} to ${endTime}. Please review and approve.`,
         'booking_request',
         booking.id
       );
     }
 
-    // 4. Create Approval Request & send alert to Admins
-    for (const admin of adminUsers) {
-      if (admin.id !== userId && (!managerUser || admin.id !== managerUser.id)) {
-        try {
-          await ApprovalRequest.create({
-            meeting_booking_id: booking.id,
-            approver_id: admin.id,
-            approver_type: 'hr',
-            status: 'pending',
-          });
-        } catch (e) {
-          // ignore duplicate entry if any
-        }
-      }
-
-      if (admin.id !== userId) {
+    for (const handler of handlerUsers) {
+      if (handler.id !== userId) {
         await createNotification(
-          admin.id,
+          handler.id,
           `🔔 New Room Booking Request (#${bookingNumber})`,
-          `New request for "${roomName}" on ${meetingDate} (${startTime} - ${endTime}) by ${requesterName} (${deptName}). Awaiting Manager & Admin review.`,
+          `New request for "${roomName}" on ${seriesLabel} (${startTime} - ${endTime}) by ${requesterName} (${deptName}). Awaiting Manager & Admin review.`,
           'booking_request',
           booking.id
         );
       }
     }
 
-    // Log status change
-    await logStatusChange(booking.id, null, 'pending_department_head', userId, 'Initial booking creation');
-
     // 5. Notify organizer
     await createNotification(
       userId,
       '✅ Booking Request Submitted',
-      `Your booking #${bookingNumber} for "${roomName}" on ${meetingDate} (${startTime} - ${endTime}) has been submitted and alerted to your Manager and Admin for approval.`,
+      `Your booking #${bookingNumber} for "${roomName}" on ${seriesLabel} (${startTime} - ${endTime}) has been submitted and alerted to your Manager and Room Handler for approval.`,
       'success',
       booking.id
     );
 
-    // 6. Send Email alert to Manager and Admins
+    // 6. Send Email confirmation to Employee & alert to Department Head, Room Handler, and Admins
     try {
-      sendSubmissionEmails({
-        employee: requester,
-        manager: managerUser,
-        roomManager: adminUsers,
-        booking,
-        room,
-      }).catch(mailErr => console.warn('Failed to send submission emails:', mailErr.message));
+      sendBookingSubmittedConfirmationMail({
+        userEmail: requester?.email,
+        userName: requesterName,
+        bookingId: booking.id,
+        bookingNumber: booking.booking_number,
+        roomName,
+        roomCode: room.room_number,
+        title,
+        meetingDate: seriesLabel,
+        startTime,
+        endTime,
+      }).catch(mailErr => console.warn('Failed to send employee confirmation email:', mailErr.message));
+    } catch (err) {
+      console.warn('Unexpected error starting employee confirmation email:', err.message);
+    }
+
+    try {
+      const handlerEmails = Array.from(
+        new Set(handlerUsers.map((u) => u?.email).filter(Boolean))
+      );
+      sendBookingRequestMail({
+        managerEmail: managerUser?.email,
+        managerName: managerUser?.name || 'Department Head',
+        adminEmails: handlerEmails,
+        requesterName,
+        requesterEmail: requester?.email,
+        requesterDept: deptName,
+        roomName,
+        roomCode: room.room_number,
+        bookingNumber: booking.booking_number,
+        title,
+        purpose: purpose || notes,
+        meetingDate: seriesLabel,
+        startTime,
+        endTime,
+      }).catch(mailErr => console.warn('Failed to send booking request email:', mailErr.message));
     } catch (err) {
       console.warn('Unexpected error starting email task:', err.message);
     }
 
-    res.status(201).json({ success: true, data: booking, message: 'Booking created successfully' });
+    const msg = createdBookings.length > 1
+      ? `${createdBookings.length} recurring bookings created successfully (${targetDates[0]} to ${targetDates[targetDates.length - 1]}).`
+      : 'Booking created successfully';
+
+    res.status(201).json({ success: true, data: booking, count: createdBookings.length, message: msg });
   } catch (error) {
     console.error('Error creating booking:', error);
     res.status(500).json({ success: false, error: error.message });
@@ -567,7 +710,7 @@ export const updateBooking = async (req, res) => {
           id: { [Op.ne]: id },
           meeting_room_id: newRoomId,
           meeting_date: booking.meeting_date,
-          status: { [Op.notIn]: ['rejected', 'cancelled'] },
+          status: { [Op.notIn]: ['rejected', 'cancelled', 'completed'] },
           [Op.or]: [{ start_time: { [Op.lt]: newEndTime }, end_time: { [Op.gt]: newStartTime } }],
         },
       });
@@ -622,16 +765,47 @@ export const cancelBooking = async (req, res) => {
   try {
     const { id } = req.params;
     const userId = req.user.id;
-    const { reason } = req.body;
+    const userRole = req.user?.role?.name || '';
+    const reason = req.body?.reason || req.body?.cancellation_reason || 'Cancelled by user';
 
-    const booking = await MeetingBooking.findByPk(id);
+    const booking = await MeetingBooking.findByPk(id, {
+      include: [
+        { model: User, as: 'organizer', attributes: ['id', 'name', 'email', 'department_id'] },
+        { model: MeetingRoom, as: 'room', attributes: ['id', 'name', 'room_number'] },
+      ],
+    });
     if (!booking) {
       return res.status(404).json({ success: false, error: 'Booking not found' });
     }
 
-    // Only organizer or admin can cancel
-    if (booking.organizer_id !== userId) {
-      return res.status(403).json({ success: false, error: 'Not authorized' });
+    if (!['pending_department_head', 'pending_hr', 'confirmed'].includes(booking.status)) {
+      return res.status(409).json({
+        success: false,
+        error: `Cannot cancel a booking with status "${booking.status}"`,
+      });
+    }
+
+    const canCancelPerm = await hasPermission(userId, 'Bookings', 'Cancel');
+    if (!canCancelPerm) {
+      return res.status(403).json({
+        success: false,
+        error: 'Forbidden: Your Bookings:Cancel permission has been revoked.',
+      });
+    }
+
+    const bookingDeptId = booking.department_id || booking.organizer?.department_id;
+    const isOrganizer = Number(booking.organizer_id) === Number(userId);
+    const isAdmin = ['Super Admin', 'Admin', 'Portal Admin'].includes(userRole);
+    const isDeptHead =
+      ['Manager', 'Department Head', 'Department Manager'].includes(userRole) &&
+      bookingDeptId &&
+      Number(bookingDeptId) === Number(req.user.department_id);
+
+    if (!isOrganizer && !isDeptHead && !isAdmin) {
+      return res.status(403).json({
+        success: false,
+        error: 'Forbidden: Only the booking organizer, their Manager, or Portal Admin / Admin can cancel this booking.',
+      });
     }
 
     const previousStatus = booking.status;
@@ -642,8 +816,21 @@ export const cancelBooking = async (req, res) => {
       cancelled_at: new Date(),
     });
 
-    // Log status change
-    await logStatusChange(id, previousStatus, 'cancelled', userId, reason || 'Booking cancelled');
+    // Log status change & activity audit
+    await logStatusChange(id, previousStatus, 'cancelled', userId, reason);
+    try {
+      await ActivityLog.create({
+        user_id: userId,
+        action: 'BOOKING_CANCELLED',
+        entity_type: 'MeetingBooking',
+        entity_id: booking.id,
+        description: `Cancelled booking #${booking.booking_number} (${booking.title}). Reason: ${reason}`,
+        ip_address: req.ip,
+        user_agent: req.get('User-Agent'),
+      });
+    } catch (logErr) {
+      console.warn('ActivityLog warning:', logErr.message);
+    }
 
     // Notify participants
     const participants = await BookingParticipant.findAll({
@@ -661,7 +848,44 @@ export const cancelBooking = async (req, res) => {
       );
     }
 
-    res.json({ success: true, message: 'Booking cancelled successfully' });
+    // Send cancellation emails to Organizer, Department Head, and Admins
+    try {
+      let deptHead = null;
+      if (bookingDeptId) {
+        deptHead = await User.findOne({
+          where: { department_id: bookingDeptId, status: 'active' },
+          include: [{
+            association: 'role',
+            where: { name: { [Op.in]: ['Manager', 'Department Head', 'Department Manager'] } },
+          }],
+        });
+      }
+      const adminUsers = await User.findAll({
+        where: { status: 'active' },
+        include: [{ association: 'role', where: { name: { [Op.in]: ['Super Admin', 'Admin', 'Portal Admin'] } } }],
+      });
+      const adminEmails = adminUsers.map((u) => u.email).filter(Boolean);
+
+      sendBookingCancelledMail({
+        userEmail: booking.organizer?.email,
+        userName: booking.organizer?.name || 'Employee',
+        managerEmail: deptHead?.email,
+        adminEmails,
+        cancellerName: req.user?.name || userRole || 'User',
+        replyTo: req.user?.email,
+        roomName: booking.room?.name || 'Meeting Room',
+        bookingNumber: booking.booking_number,
+        title: booking.title,
+        meetingDate: booking.meeting_date,
+        startTime: booking.start_time,
+        endTime: booking.end_time,
+        reason,
+      }).catch((mailErr) => console.warn('Failed to send cancellation email:', mailErr.message));
+    } catch (mailErr) {
+      console.warn('Unexpected cancellation email error:', mailErr.message);
+    }
+
+    res.json({ success: true, message: 'Booking cancelled successfully', data: booking });
   } catch (error) {
     console.error('Error cancelling booking:', error);
     res.status(500).json({ success: false, error: error.message });
