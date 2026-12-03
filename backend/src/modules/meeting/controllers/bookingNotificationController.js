@@ -164,11 +164,12 @@ import { sendTestEmail } from '../../../services/emailService.js';
 export const sendTestEmailNotification = async (req, res) => {
   try {
     const targetEmail = req.body?.email || req.user?.email;
+    const fromEmail = req.body?.from;
     if (!targetEmail) {
       return res.status(400).json({ success: false, error: 'Recipient email is required' });
     }
 
-    const result = await sendTestEmail(targetEmail);
+    const result = await sendTestEmail(targetEmail, fromEmail);
     if (result.success) {
       return res.json({
         success: true,

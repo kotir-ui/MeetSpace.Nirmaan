@@ -234,22 +234,12 @@ export default function AdminDepartmentsManagement() {
       <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
         <CardHeader
           title={
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <DeptIcon color="primary" />
-              <Typography variant="h6" sx={{ fontWeight: 600 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+              <DeptIcon color="primary" sx={{ fontSize: 18 }} />
+              <Typography variant="subtitle2" sx={{ fontWeight: 600, fontSize: { xs: '0.82rem', sm: '0.875rem' } }}>
                 Department Management
               </Typography>
             </Box>
-          }
-          action={
-            <Button
-              variant="contained"
-              startIcon={<AddIcon />}
-              onClick={() => handleOpen()}
-              sx={{ textTransform: 'none', fontWeight: 600 }}
-            >
-              Add Department
-            </Button>
           }
         />
         <CardContent sx={{ pt: 0 }}>
@@ -313,6 +303,24 @@ export default function AdminDepartmentsManagement() {
                   <MenuItem value="WITHOUT_HEAD">Unassigned Head</MenuItem>
                 </Select>
               </FormControl>
+
+              <Button
+                variant="contained"
+                size="small"
+                startIcon={<AddIcon />}
+                onClick={() => handleOpen()}
+                sx={{
+                  textTransform: 'none',
+                  fontWeight: 600,
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                  height: 40,
+                  px: 2,
+                  width: { xs: '100%', sm: 'auto' },
+                }}
+              >
+                Add Department
+              </Button>
 
               {(searchTerm || headFilter !== 'ALL') && (
                 <Button

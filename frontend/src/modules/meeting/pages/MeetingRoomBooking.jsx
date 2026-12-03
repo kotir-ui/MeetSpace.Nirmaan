@@ -9,18 +9,28 @@ import RoomUtilizationReports from '../components/reports/RoomUtilizationReports
 import { useAuth } from '../../../context/AuthContext.jsx';
 
 export default function MeetingRoomBooking({ view = 'dashboard' }) {
-  const { user } = useAuth();
-  const isAdmin = ['Super Admin', 'Admin', 'Portal Admin'].includes(user?.role);
-  const canOperate = ['Super Admin', 'Admin', 'Portal Admin', 'Manager'].includes(user?.role);
+  const { isSuperAdmin, hasPermission } = useAuth();
+  const canRoomOps =
+    isSuperAdmin ||
+    hasPermission('Approvals:View') ||
+    hasPermission('MeetingRooms:Create') ||
+    hasPermission('MeetingRooms:Edit') ||
+    hasPermission('MeetingRooms:Maintenance');
+  const canAdminControl =
+    isSuperAdmin ||
+    hasPermission('Users:View') ||
+    hasPermission('Departments:View') ||
+    hasPermission('RolesPermissions:View');
+  const canReports = isSuperAdmin || hasPermission('Reports:View');
 
   return (
     <Container maxWidth="xl" disableGutters>
       {view === 'dashboard' && <BookingDashboard />}
       {view === 'book' && <BookingCalendarTab />}
       {view === 'my-bookings' && <MyBookings />}
-      {canOperate && view === 'operations' && <RoomOperationsPanel />}
-      {isAdmin && view === 'reports' && <RoomUtilizationReports />}
-      {isAdmin && view === 'admin' && <AdminManagementPanel />}
+      {canRoomOps && view === 'operations' && <RoomOperationsPanel />}
+      {canReports && view === 'reports' && <RoomUtilizationReports />}
+      {canAdminControl && view === 'admin' && <AdminManagementPanel />}
     </Container>
   );
 }

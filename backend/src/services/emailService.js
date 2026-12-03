@@ -1,7 +1,23 @@
 import nodemailer from 'nodemailer';
 import dotenv from 'dotenv';
+import { getSettingsMap } from '../controllers/settingsController.js';
 
 dotenv.config();
+
+const getEmailControlFlags = async () => {
+  try {
+    const map = await getSettingsMap();
+    return {
+      enabled: map.email_notifications_enabled !== false,
+      organizer: map.email_notify_organizer !== false,
+      manager: map.email_notify_manager !== false,
+      admins: map.email_notify_admins !== false,
+    };
+  } catch (err) {
+    console.error('[EMAIL SETTINGS WARNING] Falling back to enabled:', err.message);
+    return { enabled: true, organizer: true, manager: true, admins: true };
+  }
+};
 
 // Create transporter with environment config or fallback test transport
 const transporter = nodemailer.createTransport({
@@ -19,18 +35,27 @@ const DEFAULT_FROM = process.env.SMTP_FROM || process.env.EMAIL_FROM || 'Meetspa
 /**
  * Generic send mail helper with error resilience
  */
-export const sendMail = async ({ to, subject, html, text, replyTo }) => {
+export const sendMail = async ({ to, subject, html, text, replyTo, from, bypassToggle = false }) => {
   try {
+    if (!bypassToggle) {
+      const flags = await getEmailControlFlags();
+      if (!flags.enabled) {
+        return { success: false, skipped: true, message: 'Email notifications are disabled by administrator' };
+      }
+    }
+
     if (!to || (Array.isArray(to) && to.length === 0)) {
       return { success: false, message: 'No recipient email provided' };
     }
 
     const recipients = Array.isArray(to) ? to.join(', ') : to;
+    const sender = (from && String(from).trim()) || DEFAULT_FROM;
 
     // If SMTP user is not set, log clean mock email output for development
     if (!process.env.SMTP_USER && !process.env.EMAIL_USER) {
       console.log('---------------------------------------------------------');
       console.log(`[EMAIL DISPATCHED (DEV MODE)]`);
+      console.log(`From: ${sender}`);
       console.log(`To: ${recipients}`);
       if (replyTo) console.log(`Reply-To: ${replyTo}`);
       console.log(`Subject: ${subject}`);
@@ -40,7 +65,7 @@ export const sendMail = async ({ to, subject, html, text, replyTo }) => {
     }
 
     const info = await transporter.sendMail({
-      from: DEFAULT_FROM,
+      from: sender,
       to: recipients,
       ...(replyTo ? { replyTo } : {}),
       subject,
@@ -76,7 +101,7 @@ export const sendBookingRequestMail = async ({
   endTime,
 }) => {
   const clientUrl = (process.env.CLIENT_URL || 'http://localhost:8300').replace(/\/$/, '');
-  const reviewUrl = `${clientUrl}/meeting-room/admin?tab=approvals`;
+  const reviewUrl = `${clientUrl}/meeting-room/operations?tab=approvals`;
   const roomLabel = roomCode ? `${roomName} (${roomCode})` : roomName;
   const subject = `📋 Action Required: Room Booking Request #${bookingNumber} - ${roomLabel}`;
 
@@ -137,9 +162,12 @@ export const sendBookingRequestMail = async ({
   `;
 
   // Collect all recipient emails
+  const flags = await getEmailControlFlags();
+  if (!flags.enabled) return;
+
   const recipients = new Set();
-  if (managerEmail) recipients.add(managerEmail);
-  if (Array.isArray(adminEmails)) {
+  if (flags.manager && managerEmail) recipients.add(managerEmail);
+  if (flags.admins && Array.isArray(adminEmails)) {
     adminEmails.forEach((email) => email && recipients.add(email));
   }
 
@@ -170,6 +198,8 @@ export const sendBookingSubmittedConfirmationMail = async ({
   endTime,
 }) => {
   if (!userEmail) return;
+  const flags = await getEmailControlFlags();
+  if (!flags.enabled || !flags.organizer) return;
   const roomLabel = roomCode ? `${roomName} (${roomCode})` : roomName;
   const subject = `✅ Booking Request Received: #${bookingNumber} - ${roomLabel}`;
 
@@ -261,6 +291,9 @@ export const sendDepartmentHeadAllocationMail = async ({
     </div>
   `;
 
+  const flags = await getEmailControlFlags();
+  if (!flags.enabled || !flags.manager) return;
+
   return await sendMail({
     to: deptHeadEmail,
     subject,
@@ -337,21 +370,14 @@ export const sendBookingApprovedMail = async ({
     </div>
   `;
 
-  const recipients = new Set();
-  if (userEmail) recipients.add(userEmail);
-  if (managerEmail) recipients.add(managerEmail);
-  if (Array.isArray(adminEmails)) {
-    adminEmails.forEach((email) => email && recipients.add(email));
-  }
+  const flags = await getEmailControlFlags();
+  if (!flags.enabled) return;
 
-  if (recipients.size > 0) {
-    return await sendMail({
-      to: Array.from(recipients),
-      replyTo,
-      subject,
-      html,
-      text: `Booking #${bookingNumber} for "${roomName}" on ${meetingDate} (${startTime} - ${endTime}) has been cancelled by ${cancellerName}. Reason: ${reason}`,
-    });
+  const recipients = new Set();
+  if (flags.organizer && userEmail) recipients.add(userEmail);
+  if (flags.manager && managerEmail) recipients.add(managerEmail);
+  if (flags.admins && Array.isArray(adminEmails)) {
+    adminEmails.forEach((email) => email && recipients.add(email));
   }
 
   if (recipients.size > 0) {
@@ -416,21 +442,14 @@ export const sendBookingRejectedMail = async ({
     </div>
   `;
 
-  const recipients = new Set();
-  if (userEmail) recipients.add(userEmail);
-  if (managerEmail) recipients.add(managerEmail);
-  if (Array.isArray(adminEmails)) {
-    adminEmails.forEach((email) => email && recipients.add(email));
-  }
+  const flags = await getEmailControlFlags();
+  if (!flags.enabled) return;
 
-  if (recipients.size > 0) {
-    return await sendMail({
-      to: Array.from(recipients),
-      replyTo,
-      subject,
-      html,
-      text: `Booking #${bookingNumber} for "${roomName}" on ${meetingDate} (${startTime} - ${endTime}) has been cancelled by ${cancellerName}. Reason: ${reason}`,
-    });
+  const recipients = new Set();
+  if (flags.organizer && userEmail) recipients.add(userEmail);
+  if (flags.manager && managerEmail) recipients.add(managerEmail);
+  if (flags.admins && Array.isArray(adminEmails)) {
+    adminEmails.forEach((email) => email && recipients.add(email));
   }
 
   if (recipients.size > 0) {
@@ -501,10 +520,13 @@ export const sendBookingCancelledMail = async ({
     </div>
   `;
 
+  const flags = await getEmailControlFlags();
+  if (!flags.enabled) return;
+
   const recipients = new Set();
-  if (userEmail) recipients.add(userEmail);
-  if (managerEmail) recipients.add(managerEmail);
-  if (Array.isArray(adminEmails)) {
+  if (flags.organizer && userEmail) recipients.add(userEmail);
+  if (flags.manager && managerEmail) recipients.add(managerEmail);
+  if (flags.admins && Array.isArray(adminEmails)) {
     adminEmails.forEach((email) => email && recipients.add(email));
   }
 
@@ -560,6 +582,8 @@ export const sendBookingExtendedMail = async ({
   `;
 
   if (userEmail) {
+    const flags = await getEmailControlFlags();
+    if (!flags.enabled || !flags.organizer) return;
     return await sendMail({
       to: userEmail,
       subject,
@@ -572,7 +596,7 @@ export const sendBookingExtendedMail = async ({
 /**
  * 6. Send instant Test Email to verify SMTP configuration
  */
-export const sendTestEmail = async (targetEmail) => {
+export const sendTestEmail = async (targetEmail, fromEmail) => {
   const subject = `🔔 MeetSpace Email Notification System Test`;
 
   const html = `
@@ -605,9 +629,11 @@ export const sendTestEmail = async (targetEmail) => {
 
   return await sendMail({
     to: targetEmail,
+    from: fromEmail,
     subject,
     html,
     text: 'This is a test email from MeetSpace Nirmaan Notification System.',
+    bypassToggle: true,
   });
 };
 
@@ -638,9 +664,12 @@ export const sendSubmissionEmails = async ({ employee, manager, roomManager, boo
     <p><strong>Purpose:</strong> ${booking?.purpose || 'N/A'}</p>
   `;
 
+  const flags = await getEmailControlFlags();
+  if (!flags.enabled) return [];
+
   const promises = [];
 
-  if (managerEmail) {
+  if (flags.manager && managerEmail) {
     promises.push(sendMail({
       to: managerEmail,
       subject: `[Booking Request] ${employeeName} requested ${roomName}`,
@@ -648,7 +677,7 @@ export const sendSubmissionEmails = async ({ employee, manager, roomManager, boo
     }));
   }
 
-  if (roomManagerEmails.length > 0) {
+  if (flags.admins && roomManagerEmails.length > 0) {
     promises.push(sendMail({
       to: roomManagerEmails,
       subject: `[Room Alert] New booking request for ${roomName}`,
@@ -665,6 +694,8 @@ export const sendSubmissionEmails = async ({ employee, manager, roomManager, boo
 export const sendStatusEmail = async ({ employee, booking, room, status, reason }) => {
   const employeeEmail = employee?.email;
   if (!employeeEmail) return;
+  const flags = await getEmailControlFlags();
+  if (!flags.enabled || !flags.organizer) return;
 
   const roomName = room?.name || 'Meeting Room';
   const timeSlot = `${booking?.start_time} - ${booking?.end_time}`;

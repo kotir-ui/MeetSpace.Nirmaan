@@ -7,7 +7,7 @@ import {
   Typography,
   Tabs,
   Tab,
-  Switch,
+  Checkbox,
   FormControlLabel,
   Button,
   Chip,
@@ -218,14 +218,15 @@ export default function AdminRolesPermissions() {
     <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
       <CardHeader
         title={
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-            <SecurityIcon color="primary" sx={{ fontSize: 20 }} />
-            <Typography variant="subtitle1" sx={{ fontWeight: 700, fontSize: { xs: '0.95rem', sm: '1rem' } }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+            <SecurityIcon color="primary" sx={{ fontSize: 18 }} />
+            <Typography variant="subtitle2" sx={{ fontWeight: 700, fontSize: { xs: '0.82rem', sm: '0.875rem' } }}>
               Super Admin RBAC Control Center
             </Typography>
           </Box>
         }
         subheader="Manage permissions by Role or per individual User (User-Based Access). Super Admin permissions are locked (57/57)."
+        subheaderTypographyProps={{ sx: { fontSize: '0.78rem' } }}
         action={
           showSaveButton && (
             <Button
@@ -472,11 +473,12 @@ export default function AdminRolesPermissions() {
                             <FormControlLabel
                               key={p.id}
                               control={
-                                <Switch
+                                <Checkbox
                                   size="small"
                                   checked={isRoleLocked || grantedIds.has(p.id)}
                                   onChange={() => handleTogglePermission(p.id)}
                                   disabled={isRoleLocked}
+                                  sx={{ py: 0.35 }}
                                 />
                               }
                               label={

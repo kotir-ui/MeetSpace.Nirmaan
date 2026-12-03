@@ -39,7 +39,7 @@ export default function App() {
           <Route
             path="/meeting-room/reports"
             element={
-              <ProtectedRoute roles={['Super Admin', 'Admin', 'Portal Admin']}>
+              <ProtectedRoute permission="Reports:View">
                 <MeetingRoomBooking view="reports" />
               </ProtectedRoute>
             }
@@ -47,7 +47,7 @@ export default function App() {
           <Route
             path="/meeting-room/operations"
             element={
-              <ProtectedRoute roles={['Super Admin', 'Admin', 'Portal Admin', 'Manager']}>
+              <ProtectedRoute anyPermissions={['Approvals:View', 'MeetingRooms:Create', 'MeetingRooms:Edit', 'MeetingRooms:Maintenance']}>
                 <MeetingRoomBooking view="operations" />
               </ProtectedRoute>
             }
@@ -55,7 +55,7 @@ export default function App() {
           <Route
             path="/meeting-room/approvals"
             element={
-              <ProtectedRoute roles={['Super Admin', 'Admin', 'Portal Admin', 'Manager']}>
+              <ProtectedRoute permission="Approvals:View">
                 <MeetingRoomBooking view="operations" />
               </ProtectedRoute>
             }
@@ -63,7 +63,7 @@ export default function App() {
           <Route
             path="/meeting-room/rooms"
             element={
-              <ProtectedRoute roles={['Super Admin', 'Admin', 'Portal Admin']}>
+              <ProtectedRoute anyPermissions={['MeetingRooms:Create', 'MeetingRooms:Edit', 'MeetingRooms:Delete']}>
                 <MeetingRoomBooking view="operations" />
               </ProtectedRoute>
             }
@@ -71,7 +71,7 @@ export default function App() {
           <Route
             path="/meeting-room/admin"
             element={
-              <ProtectedRoute roles={['Super Admin', 'Admin', 'Portal Admin']}>
+              <ProtectedRoute anyPermissions={['Users:View', 'Departments:View', 'RolesPermissions:View']}>
                 <MeetingRoomBooking view="admin" />
               </ProtectedRoute>
             }
@@ -79,7 +79,7 @@ export default function App() {
           <Route
             path="/meeting-room/maintenance"
             element={
-              <ProtectedRoute roles={['Super Admin', 'Admin', 'Portal Admin']}>
+              <ProtectedRoute permission="MeetingRooms:Maintenance">
                 <MeetingRoomBooking view="operations" />
               </ProtectedRoute>
             }

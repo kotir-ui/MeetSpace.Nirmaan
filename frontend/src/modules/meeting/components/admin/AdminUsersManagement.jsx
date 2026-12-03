@@ -110,6 +110,45 @@ const DEFAULT_USERS = [
   },
 ];
 
+const SIDEBAR_TAB_CONTROLS = [
+  {
+    key: 'dashboard',
+    label: 'Dashboard',
+    section: 'Workspace',
+    permissionKeys: ['Dashboard:View'],
+  },
+  {
+    key: 'book-room',
+    label: 'Book Room',
+    section: 'Workspace',
+    permissionKeys: ['Bookings:Create', 'Calendar:View'],
+  },
+  {
+    key: 'my-bookings',
+    label: 'My Bookings',
+    section: 'Workspace',
+    permissionKeys: ['MyBookings:View', 'Bookings:View'],
+  },
+  {
+    key: 'room-operations',
+    label: 'Room Operations',
+    section: 'Administration',
+    permissionKeys: ['Approvals:View', 'MeetingRooms:Create', 'MeetingRooms:Edit', 'MeetingRooms:Maintenance'],
+  },
+  {
+    key: 'admin-control',
+    label: 'Admin Control',
+    section: 'Administration',
+    permissionKeys: ['Users:View', 'Departments:View', 'RolesPermissions:View'],
+  },
+  {
+    key: 'reports',
+    label: 'Reports',
+    section: 'Administration',
+    permissionKeys: ['Reports:View'],
+  },
+];
+
 export default function AdminUsersManagement() {
   const { isSuperAdmin } = useAuth();
   const [users, setUsers] = useState(DEFAULT_USERS);
@@ -125,6 +164,9 @@ export default function AdminUsersManagement() {
   const [success, setSuccess] = useState('');
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
+  const [baseRoleId, setBaseRoleId] = useState('');
+  const [dialogUserPerms, setDialogUserPerms] = useState([]);
+  const [dialogPermsLoading, setDialogPermsLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [roleFilter, setRoleFilter] = useState('ALL');
   const [departmentFilter, setDepartmentFilter] = useState('ALL');
@@ -144,6 +186,40 @@ export default function AdminUsersManagement() {
     fetchDepartments();
     fetchRoles();
   }, []);
+
+  useEffect(() => {
+    if (!open || form.role_id !== '__USER_BASED__' || !isSuperAdmin) return;
+    let active = true;
+    const loadDialogPerms = async () => {
+      try {
+        setDialogPermsLoading(true);
+        if (editingId) {
+          const res = await api.get(`/users/${editingId}/access-preview`);
+          if (active) setDialogUserPerms(res.data?.data?.detailedPermissions || []);
+        } else if (baseRoleId) {
+          const res = await api.get(`/users/roles/${baseRoleId}/permissions`);
+          if (active) {
+            const perms = (res.data?.data?.permissions || []).map((p) => ({
+              id: p.id,
+              module: p.module,
+              action: p.action,
+              roleStatus: p.granted ? 'granted' : 'denied',
+              overrideStatus: null,
+            }));
+            setDialogUserPerms(perms);
+          }
+        }
+      } catch (err) {
+        console.error('Failed to load user-based permissions for dialog:', err);
+      } finally {
+        if (active) setDialogPermsLoading(false);
+      }
+    };
+    loadDialogPerms();
+    return () => {
+      active = false;
+    };
+  }, [open, form.role_id, editingId, baseRoleId, isSuperAdmin]);
 
   const fetchUsers = async () => {
     try {
@@ -203,10 +279,14 @@ export default function AdminUsersManagement() {
     }
   };
 
-  const handleOverrideChange = (permId, nextStatus) => {
+  const handleSidebarTabOverrideChange = (permissionKeys, nextStatus) => {
     if (!nextStatus) return;
     setUserDetailedPerms((prev) =>
-      prev.map((p) => (p.id === permId ? { ...p, overrideStatus: nextStatus === 'inherit' ? null : nextStatus } : p))
+      prev.map((p) => {
+        const key = `${p.module}:${p.action}`;
+        if (!permissionKeys.includes(key)) return p;
+        return { ...p, overrideStatus: nextStatus === 'inherit' ? null : nextStatus };
+      })
     );
   };
 
@@ -233,19 +313,25 @@ export default function AdminUsersManagement() {
       setEditingId(user.id);
       const fullName = user.name || '';
       const nameParts = fullName.split(' ');
+      const userRoleId = user.role_id || user.role?.id || '';
+      setBaseRoleId(userRoleId);
+      setDialogUserPerms([]);
       setForm({
         employee_id: user.employee_id || '',
         email: user.email || '',
         first_name: user.first_name || nameParts[0] || '',
         last_name: user.last_name || nameParts.slice(1).join(' ') || '',
         designation: user.designation || '',
-        role_id: user.role_id || user.role?.id || '',
+        role_id: userRoleId,
         department_id: user.department_id || user.departmentGroup?.id || '',
         password: '',
       });
     } else {
       setEditingId(null);
       const autoEmpId = `EMP${Math.floor(1000 + Math.random() * 9000)}`;
+      const defaultEmpRole = roles.find((r) => r.name === 'Employee')?.id || (roles.length > 0 ? roles[roles.length - 1].id : '');
+      setBaseRoleId(defaultEmpRole);
+      setDialogUserPerms([]);
       setForm({
         employee_id: autoEmpId,
         email: '',
@@ -253,7 +339,7 @@ export default function AdminUsersManagement() {
         last_name: '',
         designation: '',
         password: '',
-        role_id: roles.length > 0 ? roles[roles.length - 1].id : '',
+        role_id: defaultEmpRole,
         department_id: '',
       });
     }
@@ -279,7 +365,10 @@ export default function AdminUsersManagement() {
       const trimmedEmail = (form.email || '').trim();
       const trimmedFirstName = (form.first_name || '').trim();
 
-      if (!trimmedEmail || !trimmedFirstName || !form.role_id) {
+      const isUserBased = form.role_id === '__USER_BASED__';
+      const resolvedRoleId = isUserBased ? baseRoleId : form.role_id;
+
+      if (!trimmedEmail || !trimmedFirstName || !resolvedRoleId) {
         setError('Please fill in required fields: Email Address, First Name, and Role');
         setLoading(false);
         return;
@@ -306,7 +395,7 @@ export default function AdminUsersManagement() {
         first_name: trimmedFirstName,
         last_name: (form.last_name || '').trim(),
         designation: form.designation || null,
-        role_id: parseInt(form.role_id, 10),
+        role_id: parseInt(resolvedRoleId, 10),
         department_id: form.department_id ? parseInt(form.department_id, 10) : null,
       };
 
@@ -314,13 +403,29 @@ export default function AdminUsersManagement() {
         payload.password = form.password;
       }
 
+      let savedUserId = editingId;
       if (editingId) {
         await api.put(`/users/${editingId}`, payload);
-        setSuccess('User and role updated successfully');
       } else {
-        await api.post('/users', payload);
-        setSuccess('User created successfully');
+        const saveRes = await api.post('/users', payload);
+        savedUserId = saveRes.data?.data?.id;
       }
+
+      if (isUserBased && isSuperAdmin && savedUserId && dialogUserPerms.length > 0) {
+        const overrides = dialogUserPerms.map((p) => ({
+          permissionId: p.id,
+          status: p.overrideStatus || 'inherit',
+        }));
+        await api.put(`/users/${savedUserId}/permissions`, { overrides });
+      }
+
+      setSuccess(
+        isUserBased
+          ? 'User and User-Based Access permissions saved successfully'
+          : editingId
+            ? 'User and role updated successfully'
+            : 'User created successfully'
+      );
 
       handleClose();
       fetchUsers();
@@ -403,22 +508,12 @@ export default function AdminUsersManagement() {
       <Card elevation={0} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 2 }}>
         <CardHeader
           title={
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <RoleIcon color="primary" sx={{ fontSize: 20 }} />
-              <Typography variant="subtitle1" sx={{ fontWeight: 600, fontSize: { xs: '0.95rem', sm: '1rem' } }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+              <RoleIcon color="primary" sx={{ fontSize: 18 }} />
+              <Typography variant="subtitle2" sx={{ fontWeight: 600, fontSize: { xs: '0.82rem', sm: '0.875rem' } }}>
                 Users & Role Assignments
               </Typography>
             </Box>
-          }
-          action={
-            <Button
-              variant="contained"
-              startIcon={<PersonAddIcon />}
-              onClick={() => handleOpen()}
-              sx={{ textTransform: 'none', fontWeight: 600 }}
-            >
-              Add New User
-            </Button>
           }
         />
         <CardContent sx={{ pt: 0 }}>
@@ -509,6 +604,24 @@ export default function AdminUsersManagement() {
                   ))}
                 </Select>
               </FormControl>
+
+              <Button
+                variant="contained"
+                size="small"
+                startIcon={<PersonAddIcon />}
+                onClick={() => handleOpen()}
+                sx={{
+                  textTransform: 'none',
+                  fontWeight: 600,
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                  height: 40,
+                  px: 2,
+                  width: { xs: '100%', sm: 'auto' },
+                }}
+              >
+                Add New User
+              </Button>
 
               {(searchTerm || roleFilter !== 'ALL' || departmentFilter !== 'ALL') && (
                 <Button
@@ -757,8 +870,115 @@ export default function AdminUsersManagement() {
                     {role.name}
                   </MenuItem>
                 ))}
+                <MenuItem value="__USER_BASED__" sx={{ fontWeight: 700, color: '#0284C7' }}>
+                  User-Based
+                </MenuItem>
               </Select>
             </FormControl>
+
+            {form.role_id === '__USER_BASED__' && (
+              <Box
+                sx={{
+                  p: 1.5,
+                  borderRadius: 2,
+                  border: '1px solid #BAE6FD',
+                  bgcolor: '#F0F9FF',
+                }}
+              >
+                <FormControl fullWidth size="small" sx={{ mb: isSuperAdmin ? 1.5 : 0 }}>
+                  <InputLabel>Base Role (Default Fallback)</InputLabel>
+                  <Select
+                    value={baseRoleId}
+                    onChange={(e) => setBaseRoleId(e.target.value)}
+                    label="Base Role (Default Fallback)"
+                  >
+                    {roles
+                      .filter((r) => r.name !== 'Super Admin')
+                      .map((role) => (
+                        <MenuItem key={role.id} value={role.id}>
+                          {role.name}
+                        </MenuItem>
+                      ))}
+                  </Select>
+                </FormControl>
+
+                {isSuperAdmin ? (
+                  <>
+                    <Typography variant="caption" sx={{ fontWeight: 700, color: '#0369A1', display: 'block', mb: 1 }}>
+                      User-Based Access Permissions (Allow / Inherit / Deny)
+                    </Typography>
+                    {dialogPermsLoading ? (
+                      <Box sx={{ display: 'flex', justifyContent: 'center', py: 2 }}>
+                        <CircularProgress size={22} />
+                      </Box>
+                    ) : (
+                      <Box sx={{ maxHeight: 220, overflowY: 'auto', pr: 0.5 }}>
+                        {Object.entries(
+                          dialogUserPerms.reduce((acc, p) => {
+                            if (!acc[p.module]) acc[p.module] = [];
+                            acc[p.module].push(p);
+                            return acc;
+                          }, {})
+                        ).map(([mod, perms]) => (
+                          <Box key={mod} sx={{ mb: 1.25 }}>
+                            <Typography variant="caption" sx={{ fontWeight: 700, color: '#0F172A', display: 'block', mb: 0.5 }}>
+                              {mod}
+                            </Typography>
+                            <Stack spacing={0.5}>
+                              {perms.map((p) => {
+                                const currentVal = p.overrideStatus || 'inherit';
+                                return (
+                                  <Stack
+                                    key={p.id}
+                                    direction="row"
+                                    alignItems="center"
+                                    justifyContent="space-between"
+                                    sx={{ px: 1, py: 0.4, bgcolor: '#FFFFFF', borderRadius: 1, border: '1px solid #E2E8F0' }}
+                                  >
+                                    <Typography variant="caption" sx={{ color: '#334155', fontWeight: 500 }}>
+                                      {p.action}
+                                    </Typography>
+                                    <ToggleButtonGroup
+                                      size="small"
+                                      exclusive
+                                      value={currentVal}
+                                      onChange={(_, next) => {
+                                        if (!next) return;
+                                        setDialogUserPerms((prev) =>
+                                          prev.map((item) =>
+                                            item.id === p.id
+                                              ? { ...item, overrideStatus: next === 'inherit' ? null : next }
+                                              : item
+                                          )
+                                        );
+                                      }}
+                                    >
+                                      <ToggleButton value="granted" sx={{ px: 1, py: 0.1, fontSize: '0.68rem', textTransform: 'none' }}>
+                                        Allow
+                                      </ToggleButton>
+                                      <ToggleButton value="inherit" sx={{ px: 1, py: 0.1, fontSize: '0.68rem', textTransform: 'none' }}>
+                                        Inherit
+                                      </ToggleButton>
+                                      <ToggleButton value="denied" sx={{ px: 1, py: 0.1, fontSize: '0.68rem', textTransform: 'none' }}>
+                                        Deny
+                                      </ToggleButton>
+                                    </ToggleButtonGroup>
+                                  </Stack>
+                                );
+                              })}
+                            </Stack>
+                          </Box>
+                        ))}
+                      </Box>
+                    )}
+                  </>
+                ) : (
+                  <Typography variant="caption" sx={{ color: '#0369A1', display: 'block', mt: 0.75 }}>
+                    Custom User-Based permission overrides can be configured by a Super Admin.
+                  </Typography>
+                )}
+              </Box>
+            )}
 
             <FormControl fullWidth size="small">
               <InputLabel>Assign Department</InputLabel>
@@ -786,20 +1006,20 @@ export default function AdminUsersManagement() {
         </DialogActions>
       </Dialog>
 
-      {/* User Access Override Drawer (Super Admin Only) */}
+      {/* User Sidebar Access Override Drawer (Super Admin Only) */}
       <Drawer
         anchor="right"
         open={permDrawerOpen}
         onClose={() => setPermDrawerOpen(false)}
-        PaperProps={{ sx: { width: { xs: '100%', sm: 460 }, p: 2.5 } }}
+        PaperProps={{ sx: { width: { xs: '100%', sm: 440 }, p: 2.5 } }}
       >
         <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
           <Box>
             <Typography variant="h6" sx={{ fontWeight: 700, fontSize: '1.05rem' }}>
-              Permission Overrides
+              Sidebar Tab Access
             </Typography>
             <Typography variant="caption" color="text.secondary">
-              {permUser?.name} ({permUser?.email})
+              {permUser?.name} ({permUser?.email}) — Role: {permUser?.role?.name || 'Employee'}
             </Typography>
           </Box>
           <Button size="small" onClick={() => setPermDrawerOpen(false)}>Close</Button>
@@ -811,44 +1031,84 @@ export default function AdminUsersManagement() {
           </Box>
         ) : (
           <Box sx={{ flexGrow: 1, overflowY: 'auto', pr: 0.5 }}>
-            <Stack spacing={1.2}>
-              {userDetailedPerms.map((p) => (
-                <Box
-                  key={p.id}
-                  sx={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    p: 1,
-                    borderRadius: 1.5,
-                    border: '1px solid',
-                    borderColor: 'divider',
-                  }}
-                >
-                  <Box>
-                    <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                      {p.module}:{p.action}
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      Effective: {p.overrideStatus ? p.overrideStatus : p.granted ? 'granted (role)' : 'denied (role)'}
-                    </Typography>
+            <Stack spacing={1.25}>
+              {SIDEBAR_TAB_CONTROLS.map((tab) => {
+                const matchingPerms = userDetailedPerms.filter((p) =>
+                  tab.permissionKeys.includes(`${p.module}:${p.action}`)
+                );
+                const isLocked =
+                  permUser?.role?.name === 'Super Admin' ||
+                  matchingPerms.some((p) => p.source === 'locked');
+
+                const hasGrantedOverride = matchingPerms.some((p) => p.overrideStatus === 'granted');
+                const allDeniedOverride =
+                  matchingPerms.length > 0 && matchingPerms.every((p) => p.overrideStatus === 'denied');
+                const currentOverride = hasGrantedOverride
+                  ? 'granted'
+                  : allDeniedOverride
+                    ? 'denied'
+                    : 'inherit';
+
+                const isEffectiveShown =
+                  isLocked ||
+                  matchingPerms.some((p) =>
+                    p.overrideStatus ? p.overrideStatus === 'granted' : p.granted
+                  );
+                const roleDefaultShown = matchingPerms.some((p) => p.granted);
+
+                return (
+                  <Box
+                    key={tab.key}
+                    sx={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      p: 1.25,
+                      borderRadius: 1.5,
+                      border: '1px solid',
+                      borderColor: 'divider',
+                      bgcolor: isEffectiveShown ? '#F8FAFC' : '#FFFFFF',
+                    }}
+                  >
+                    <Box>
+                      <Stack direction="row" spacing={0.75} alignItems="center">
+                        <Typography variant="body2" sx={{ fontWeight: 700, color: '#0F172A' }}>
+                          {tab.label}
+                        </Typography>
+                        <Chip
+                          size="small"
+                          label={tab.section}
+                          sx={{ height: 18, fontSize: '0.65rem', bgcolor: '#EEF2FF', color: '#4338CA' }}
+                        />
+                      </Stack>
+                      <Typography variant="caption" color="text.secondary">
+                        {isEffectiveShown ? 'Visible in sidebar' : 'Hidden from sidebar'} (Role default:{' '}
+                        {roleDefaultShown ? 'Shown' : 'Hidden'})
+                      </Typography>
+                    </Box>
+                    {isLocked ? (
+                      <Chip icon={<LockIcon />} label="Locked" size="small" />
+                    ) : (
+                      <ToggleButtonGroup
+                        size="small"
+                        exclusive
+                        value={currentOverride}
+                        onChange={(_, val) => handleSidebarTabOverrideChange(tab.permissionKeys, val)}
+                      >
+                        <ToggleButton value="inherit" sx={{ textTransform: 'none', px: 1 }}>
+                          Role
+                        </ToggleButton>
+                        <ToggleButton value="granted" color="success" sx={{ textTransform: 'none', px: 1 }}>
+                          Show
+                        </ToggleButton>
+                        <ToggleButton value="denied" color="error" sx={{ textTransform: 'none', px: 1 }}>
+                          Hide
+                        </ToggleButton>
+                      </ToggleButtonGroup>
+                    )}
                   </Box>
-                  {p.source === 'locked' ? (
-                    <Chip icon={<LockIcon />} label="Locked" size="small" />
-                  ) : (
-                    <ToggleButtonGroup
-                      size="small"
-                      exclusive
-                      value={p.overrideStatus || 'inherit'}
-                      onChange={(e, val) => handleOverrideChange(p.id, val)}
-                    >
-                      <ToggleButton value="inherit" sx={{ textTransform: 'none', px: 1 }}>Role</ToggleButton>
-                      <ToggleButton value="granted" color="success" sx={{ textTransform: 'none', px: 1 }}>Grant</ToggleButton>
-                      <ToggleButton value="denied" color="error" sx={{ textTransform: 'none', px: 1 }}>Revoke</ToggleButton>
-                    </ToggleButtonGroup>
-                  )}
-                </Box>
-              ))}
+                );
+              })}
             </Stack>
           </Box>
         )}
@@ -856,11 +1116,11 @@ export default function AdminUsersManagement() {
         <Button
           variant="contained"
           fullWidth
-          disabled={permLoading || permSaving}
+          disabled={permLoading || permSaving || permUser?.role?.name === 'Super Admin'}
           onClick={handleSaveUserOverrides}
           sx={{ textTransform: 'none', fontWeight: 700 }}
         >
-          {permSaving ? 'Saving Overrides...' : 'Save Permission Overrides'}
+          {permSaving ? 'Saving Sidebar Access...' : 'Save Sidebar Access'}
         </Button>
       </Drawer>
 

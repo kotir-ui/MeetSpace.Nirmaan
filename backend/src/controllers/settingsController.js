@@ -8,6 +8,10 @@ export const FEATURE_DEFAULTS = {
   change_password_enabled: true,
   forgot_password_enabled: true,
   admin_reset_enabled: true,
+  email_notifications_enabled: true,
+  email_notify_organizer: true,
+  email_notify_manager: true,
+  email_notify_admins: true,
 };
 
 export const getSettingsMap = async () => {
@@ -27,7 +31,12 @@ export const isFeatureEnabled = async (key) => {
 // GET /api/settings — authenticated users read the toggle map.
 export const getSettings = async (req, res, next) => {
   try {
-    res.json(await getSettingsMap());
+    const map = await getSettingsMap();
+    res.json({
+      ...map,
+      email_from: process.env.SMTP_FROM || process.env.EMAIL_FROM || 'Meetspace@nirmaan.org',
+      smtp_configured: !!(process.env.SMTP_USER || process.env.EMAIL_USER),
+    });
   } catch (err) {
     next(err);
   }

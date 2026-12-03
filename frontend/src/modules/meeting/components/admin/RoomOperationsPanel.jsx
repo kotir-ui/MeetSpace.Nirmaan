@@ -20,19 +20,18 @@ import AdminRoomsManagement from './AdminRoomsManagement';
 import AdminRoomMaintenance from './AdminRoomMaintenance';
 
 export default function RoomOperationsPanel({ defaultTab = 0 }) {
-  const { user, hasPermission } = useAuth();
+  const { isSuperAdmin, hasPermission } = useAuth();
   const location = useLocation();
-  const isAdmin = ['Super Admin', 'Admin', 'Portal Admin'].includes(user?.role);
 
   const tabs = [];
-  if (hasPermission('Approvals:View')) {
+  if (isSuperAdmin || hasPermission('Approvals:View')) {
     tabs.push({ key: 'approvals', label: 'Booking Approvals', icon: <ApprovalsIcon sx={{ fontSize: 19, color: '#0284C7' }} />, content: <AdminApprovalsManagement /> });
   }
-  if (isAdmin) {
+  if (isSuperAdmin || hasPermission('MeetingRooms:Create') || hasPermission('MeetingRooms:Edit') || hasPermission('MeetingRooms:Delete')) {
     tabs.push({ key: 'rooms', label: 'Meeting Rooms', icon: <MeetingRoomIcon sx={{ fontSize: 19, color: '#4F46E5' }} />, content: <AdminRoomsManagement /> });
-    if (hasPermission('MeetingRooms:Maintenance')) {
-      tabs.push({ key: 'maintenance', label: 'Room Maintenance', icon: <BuildIcon sx={{ fontSize: 19, color: '#EA580C' }} />, content: <AdminRoomMaintenance /> });
-    }
+  }
+  if (isSuperAdmin || hasPermission('MeetingRooms:Maintenance')) {
+    tabs.push({ key: 'maintenance', label: 'Room Maintenance', icon: <BuildIcon sx={{ fontSize: 19, color: '#EA580C' }} />, content: <AdminRoomMaintenance /> });
   }
 
   const [value, setValue] = useState(defaultTab);

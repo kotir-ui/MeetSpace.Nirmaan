@@ -69,7 +69,7 @@ export default function Header({ onMenuClick }) {
     const isApprovalRelated = title.includes('request') || title.includes('approval') || msg.includes('approval') || msg.includes('review') || n.type === 'booking_request' || n.type === 'approval_required';
 
     if (isAdmin && isApprovalRelated) {
-      navigate('/meeting-room/admin?tab=approvals');
+      navigate('/meeting-room/operations?tab=approvals');
     } else if (title.includes('confirmed') || title.includes('approved') || title.includes('rejected') || title.includes('booking') || isApprovalRelated) {
       navigate('/meeting-room/my-bookings');
     } else if (n.action_url) {

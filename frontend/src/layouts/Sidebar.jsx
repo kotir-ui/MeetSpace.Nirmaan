@@ -13,7 +13,24 @@ import { Dashboard as DashboardIcon, CalendarMonth as CalendarMonthIcon, ListAlt
 import { useAuth } from '../context/AuthContext.jsx';
 
 export default function Sidebar({ width, mobileOpen, onClose, isDesktop }) {
-  const { user, hasPermission } = useAuth();
+  const { user, isSuperAdmin, hasPermission } = useAuth();
+
+  const canDashboard = hasPermission('Dashboard:View');
+  const canBookRoom = hasPermission('Bookings:Create') || hasPermission('Calendar:View');
+  const canMyBookings = hasPermission('MyBookings:View') || hasPermission('Bookings:View');
+  const canRoomOps =
+    hasPermission('Approvals:View') ||
+    hasPermission('MeetingRooms:Create') ||
+    hasPermission('MeetingRooms:Edit') ||
+    hasPermission('MeetingRooms:Maintenance');
+  const canAdminControl =
+    isSuperAdmin ||
+    hasPermission('Users:View') ||
+    hasPermission('Departments:View') ||
+    hasPermission('RolesPermissions:View');
+  const canReports = hasPermission('Reports:View');
+  const showWorkspaceSection = canDashboard || canBookRoom || canMyBookings;
+  const showAdminSection = canRoomOps || canAdminControl || canReports;
 
   const content = (
     <Box
@@ -64,27 +81,37 @@ export default function Sidebar({ width, mobileOpen, onClose, isDesktop }) {
           '&::-webkit-scrollbar-thumb:hover': { bgcolor: 'rgba(255,255,255,0.35)' },
         }}
       >
-        <Typography variant="overline" sx={{ px: 1.5, fontSize: '0.65rem', color: 'text.secondary', fontWeight: 600 }}>
-          Workspace
-        </Typography>
-        <NavItem to="/meeting-room/dashboard" label="Dashboard" icon={<DashboardIcon sx={{ fontSize: 19 }} />} iconColor="#2563EB" onClose={onClose} />
-        <NavItem to="/meeting-room/book" label="Book Room" icon={<CalendarMonthIcon sx={{ fontSize: 19 }} />} iconColor="#0D9488" onClose={onClose} />
-        <NavItem to="/meeting-room/my-bookings" label="My Bookings" icon={<ListAltIcon sx={{ fontSize: 19 }} />} iconColor="#7C3AED" onClose={onClose} />
-
-        {(['Super Admin', 'Admin', 'Portal Admin', 'Manager'].includes(user?.role)) && (
+        {showWorkspaceSection && (
           <>
-            <Divider sx={{ borderColor: 'divider', my: 1 }} />
+            <Typography variant="overline" sx={{ px: 1.5, fontSize: '0.65rem', color: 'text.secondary', fontWeight: 600 }}>
+              Workspace
+            </Typography>
+            {canDashboard && (
+              <NavItem to="/meeting-room/dashboard" label="Dashboard" icon={<DashboardIcon sx={{ fontSize: 19 }} />} iconColor="#2563EB" onClose={onClose} />
+            )}
+            {canBookRoom && (
+              <NavItem to="/meeting-room/book" label="Book Room" icon={<CalendarMonthIcon sx={{ fontSize: 19 }} />} iconColor="#0D9488" onClose={onClose} />
+            )}
+            {canMyBookings && (
+              <NavItem to="/meeting-room/my-bookings" label="My Bookings" icon={<ListAltIcon sx={{ fontSize: 19 }} />} iconColor="#7C3AED" onClose={onClose} />
+            )}
+          </>
+        )}
+
+        {showAdminSection && (
+          <>
+            {showWorkspaceSection && <Divider sx={{ borderColor: 'divider', my: 1 }} />}
             <Typography variant="overline" sx={{ px: 1.5, fontSize: '0.65rem', color: 'text.secondary', fontWeight: 600 }}>
               Administration
             </Typography>
-            <NavItem to="/meeting-room/operations" label="Room Operations" icon={<RoomPreferencesIcon sx={{ fontSize: 19 }} />} iconColor="#0284C7" onClose={onClose} />
-            {['Super Admin', 'Admin', 'Portal Admin'].includes(user?.role) && (
-              <>
-                <NavItem to="/meeting-room/admin" label="Admin Control" icon={<AdminPanelSettingsIcon sx={{ fontSize: 19 }} />} iconColor="#4F46E5" onClose={onClose} />
-                {hasPermission('Reports:View') && (
-                  <NavItem to="/meeting-room/reports" label="Reports" icon={<AssessmentIcon sx={{ fontSize: 19 }} />} iconColor="#16A34A" onClose={onClose} />
-                )}
-              </>
+            {canRoomOps && (
+              <NavItem to="/meeting-room/operations" label="Room Operations" icon={<RoomPreferencesIcon sx={{ fontSize: 19 }} />} iconColor="#0284C7" onClose={onClose} />
+            )}
+            {canAdminControl && (
+              <NavItem to="/meeting-room/admin" label="Admin Control" icon={<AdminPanelSettingsIcon sx={{ fontSize: 19 }} />} iconColor="#4F46E5" onClose={onClose} />
+            )}
+            {canReports && (
+              <NavItem to="/meeting-room/reports" label="Reports" icon={<AssessmentIcon sx={{ fontSize: 19 }} />} iconColor="#16A34A" onClose={onClose} />
             )}
           </>
         )}
