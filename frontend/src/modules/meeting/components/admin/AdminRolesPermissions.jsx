@@ -23,12 +23,15 @@ import {
   MenuItem,
   ToggleButton,
   ToggleButtonGroup,
+  TextField,
+  InputAdornment,
 } from '@mui/material';
 import {
   Security as SecurityIcon,
   Lock as LockIcon,
   Save as SaveIcon,
   Person as PersonIcon,
+  Search as SearchIcon,
 } from '@mui/icons-material';
 import api from '../../../../api/client.js';
 import { useAuth } from '../../../../context/AuthContext.jsx';
@@ -45,15 +48,24 @@ export default function AdminRolesPermissions() {
 
   // User-Based Access state
   const [users, setUsers] = useState([]);
+  const [departments, setDepartments] = useState([]);
+  const [deptFilter, setDeptFilter] = useState('ALL');
+  const [userSearch, setUserSearch] = useState('');
   const [selectedUserId, setSelectedUserId] = useState('');
   const [userPerms, setUserPerms] = useState([]);
   const [userLoading, setUserLoading] = useState(false);
 
   useEffect(() => {
     if (!isSuperAdmin) return;
-    Promise.all([api.get('/users/roles'), api.get('/users')])
-      .then(([rolesRes, usersRes]) => {
-        const roleList = rolesRes.data?.data || rolesRes.data || [];
+    Promise.all([api.get('/users/roles'), api.get('/users'), api.get('/departments')])
+      .then(([rolesRes, usersRes, deptsRes]) => {
+        const ROLE_ORDER = ['Super Admin', 'Admin', 'Portal Admin', 'Manager', 'Employee'];
+        const rawRoles = rolesRes.data?.data || rolesRes.data || [];
+        const roleList = [...rawRoles].sort((a, b) => {
+          const ia = ROLE_ORDER.indexOf(a.name);
+          const ib = ROLE_ORDER.indexOf(b.name);
+          return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+        });
         setRoles(roleList);
         const adminRole = roleList.find((r) => r.name === 'Admin') || roleList[0];
         if (adminRole) setActiveTab(adminRole.id);
@@ -62,6 +74,8 @@ export default function AdminRolesPermissions() {
         setUsers(userList);
         const firstNonSuper = userList.find((u) => u.role?.name !== 'Super Admin') || userList[0];
         if (firstNonSuper) setSelectedUserId(firstNonSuper.id);
+
+        setDepartments(deptsRes.data?.data || deptsRes.data || []);
       })
       .catch((err) => {
         setFeedback({ type: 'error', message: err.response?.data?.message || 'Failed to load RBAC data' });
@@ -243,7 +257,7 @@ export default function AdminRolesPermissions() {
               label={
                 <Stack direction="row" spacing={0.75} alignItems="center">
                   <span>{r.name}</span>
-                  {r.name === 'Super Admin' && <LockIcon sx={{ fontSize: 14 }} />}
+                  {r.name === 'Super Admin' && <LockIcon sx={{ fontSize: 14, color: '#DC2626' }} />}
                 </Stack>
               }
               sx={{ textTransform: 'none', fontWeight: 600 }}
@@ -253,7 +267,7 @@ export default function AdminRolesPermissions() {
             value="user-access"
             label={
               <Stack direction="row" spacing={0.75} alignItems="center">
-                <PersonIcon sx={{ fontSize: 16 }} />
+                <PersonIcon sx={{ fontSize: 16, color: '#0284C7' }} />
                 <span>User-Based Access</span>
               </Stack>
             }
@@ -267,22 +281,95 @@ export default function AdminRolesPermissions() {
           </Alert>
         )}
 
-        {isUserTab ? (
+        {isUserTab ? (() => {
+          const q = userSearch.trim().toLowerCase();
+          const filteredUsers = users.filter((u) => {
+            const uDeptId = u.department_id || u.departmentGroup?.id;
+            const matchesDept = deptFilter === 'ALL' || String(uDeptId) === String(deptFilter);
+            const matchesSearch =
+              !q ||
+              (u.name || '').toLowerCase().includes(q) ||
+              (u.email || '').toLowerCase().includes(q) ||
+              (u.employee_id || '').toLowerCase().includes(q);
+            return matchesDept && matchesSearch;
+          });
+          const effectiveSelectedUserId = filteredUsers.some((u) => u.id === selectedUserId)
+            ? selectedUserId
+            : (filteredUsers[0]?.id || '');
+
+          return (
           <Box>
-            <FormControl size="small" sx={{ minWidth: { xs: '100%', sm: 360 }, mb: 2 }}>
-              <InputLabel>Select User</InputLabel>
-              <Select
-                value={selectedUserId}
-                onChange={(e) => setSelectedUserId(e.target.value)}
-                label="Select User"
-              >
-                {users.map((u) => (
-                  <MenuItem key={u.id} value={u.id}>
-                    {u.name} ({u.email}) — {u.role?.name || 'Employee'}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
+            <Grid container spacing={1.5} alignItems="center" sx={{ mb: 2 }}>
+              <Grid item xs={12} sm={4} md={3}>
+                <FormControl size="small" fullWidth>
+                  <InputLabel>Filter Department</InputLabel>
+                  <Select
+                    value={deptFilter}
+                    onChange={(e) => {
+                      const nextDept = e.target.value;
+                      setDeptFilter(nextDept);
+                      const nextMatch = users.find((u) =>
+                        nextDept === 'ALL' || String(u.department_id || u.departmentGroup?.id) === String(nextDept)
+                      );
+                      if (nextMatch) setSelectedUserId(nextMatch.id);
+                    }}
+                    label="Filter Department"
+                  >
+                    <MenuItem value="ALL">All Departments</MenuItem>
+                    {departments.map((d) => (
+                      <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              </Grid>
+              <Grid item xs={12} sm={4} md={4}>
+                <TextField
+                  size="small"
+                  fullWidth
+                  placeholder="Search user by name, email, ID..."
+                  value={userSearch}
+                  onChange={(e) => {
+                    const nextQ = e.target.value;
+                    setUserSearch(nextQ);
+                    const nq = nextQ.trim().toLowerCase();
+                    const nextMatch = users.find((u) => {
+                      const uDeptId = u.department_id || u.departmentGroup?.id;
+                      const mDept = deptFilter === 'ALL' || String(uDeptId) === String(deptFilter);
+                      const mSearch = !nq || (u.name || '').toLowerCase().includes(nq) || (u.email || '').toLowerCase().includes(nq);
+                      return mDept && mSearch;
+                    });
+                    if (nextMatch) setSelectedUserId(nextMatch.id);
+                  }}
+                  InputProps={{
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <SearchIcon sx={{ fontSize: 18, color: 'text.secondary' }} />
+                      </InputAdornment>
+                    ),
+                  }}
+                />
+              </Grid>
+              <Grid item xs={12} sm={4} md={5}>
+                <FormControl size="small" fullWidth>
+                  <InputLabel>Select User ({filteredUsers.length})</InputLabel>
+                  <Select
+                    value={effectiveSelectedUserId}
+                    onChange={(e) => setSelectedUserId(e.target.value)}
+                    label={`Select User (${filteredUsers.length})`}
+                  >
+                    {filteredUsers.length === 0 ? (
+                      <MenuItem disabled value="">No users match filter</MenuItem>
+                    ) : (
+                      filteredUsers.map((u) => (
+                        <MenuItem key={u.id} value={u.id}>
+                          {u.name} ({u.email}) — {u.role?.name || 'Employee'}
+                        </MenuItem>
+                      ))
+                    )}
+                  </Select>
+                </FormControl>
+              </Grid>
+            </Grid>
 
             {isUserLocked && (
               <Alert severity="info" icon={<LockIcon />} sx={{ mb: 2 }}>
@@ -346,7 +433,8 @@ export default function AdminRolesPermissions() {
               </Grid>
             )}
           </Box>
-        ) : (
+          );
+        })() : (
           <>
             {isRoleLocked && (
               <Alert severity="info" icon={<LockIcon />} sx={{ mb: 2 }}>
